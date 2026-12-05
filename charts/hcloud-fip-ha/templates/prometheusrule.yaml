@@ -1,0 +1,56 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+{{- $job := printf "%s-metrics" (include "hcloud-fip-ha.fullname" .) }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: hcloud-fip-ha
+      rules:
+        - alert: FloatingIPFailover
+          expr: time() - max(hcloud_fip_ha_last_failover_timestamp_seconds{job={{ $job | quote }}}) < 900
+          labels:
+            severity: {{ .Values.metrics.prometheusRule.failoverSeverity }}
+          annotations:
+            summary: The Floating IPs moved to another node within the last 15 minutes.
+            description: Check why the previous holder gave them up (node failure, drain, unhealthy ingress).
+        - alert: FloatingIPNoLeader
+          expr: sum(hcloud_fip_ha_leader{job={{ $job | quote }}}) == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: No node is responsible for the Floating IPs.
+            description: No agent holds the lease, so nothing would react to a failure. Are all candidates unhealthy or cordoned?
+        - alert: FloatingIPNotAssigned
+          expr: max(hcloud_fip_ha_floating_ips_misassigned{job={{ $job | quote }}}) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: The leader cannot assign all Floating IPs to its server.
+            description: See the logs of the leader and the Events of the Lease. Typical causes are an invalid token or an outage of the Hetzner Cloud API.
+        - alert: FloatingIPNoStandby
+          expr: sum(hcloud_fip_ha_eligible{job={{ $job | quote }}}) < 2
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Fewer than two nodes could carry the Floating IPs.
+            description: A failure of the current holder would not be covered.
+        - alert: FloatingIPRateLimitLow
+          expr: min(hcloud_fip_ha_api_ratelimit_remaining{job={{ $job | quote }}} >= 0) < 300
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: The Hetzner Cloud API rate limit of the project is nearly used up.
+            description: The limit is shared by all tools that use the project. A failover needs a few requests.
+{{- end }}

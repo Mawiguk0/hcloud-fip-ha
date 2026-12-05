@@ -4,9 +4,17 @@ High availability for [Hetzner Cloud Floating IPs](https://docs.hetzner.com/clou
 Kubernetes. `hcloud-fip-ha` keeps a group of Floating IPs on a healthy node and moves them to another node within
 seconds when that node fails, and without noticeable downtime when the node is taken down on purpose.
 
-> **Status: design phase.** Nothing here is usable yet. The requirements and the planned design are in
-> [docs/requirements.md](docs/requirements.md) and [docs/design.md](docs/design.md). Feedback is welcome in the
-> issues.
+> **Status: alpha / proof of concept, currently being tested.** Do not rely on it for production traffic yet.
+>
+> - What exists: the agent, the Helm chart, unit tests, and end-to-end tests in kind against a mock of the Hetzner
+>   API.
+> - What is missing: it is only now being tried on real Hetzner Cloud servers, and the failover time there has not
+>   been measured. Flags, chart values and metric names may still change without notice.
+> - How it was built: the code was written with an AI coding assistant (Claude Code) from the requirements and
+>   design in `docs/`, and is being reviewed and operated by the maintainer. Read it before you give it a token for
+>   your Hetzner project.
+>
+> Feedback and test reports are welcome in the issues.
 
 ## Why
 
@@ -29,7 +37,7 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
   take them again.
 - **Nothing changes for clients.** Same IPs, same DNS, real client IPs, any TCP or UDP protocol.
 
-## How it works (planned)
+## How it works
 
 `hcloud-fip-ha` runs as a DaemonSet on the eligible nodes:
 
@@ -42,6 +50,25 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
 
 Details: [docs/design.md](docs/design.md).
 
+## Getting started
+
+1. [Prerequisites](docs/prerequisites.md): the Floating IPs on the network interface of every candidate node, an
+   ingress that listens on them, a Hetzner API token.
+2. [Installation](docs/installation.md) with the Helm chart:
+
+   ```yaml
+   floatingIPs:
+     selector: role=ingress          # Hetzner label on the Floating IPs
+   token:
+     existingSecret: hcloud-fip-ha   # Secret with the key "token"
+   healthChecks:
+     - http://:9000/ping             # readiness endpoint of the ingress on the node
+   nodeSelector:
+     node-role.example.com/edge: "true"
+   ```
+
+3. [Operation](docs/operation.md): failure modes, metrics, alerts, runbook.
+
 ## Alternatives
 
 | Approach | Good | Limits |
@@ -51,7 +78,7 @@ Details: [docs/design.md](docs/design.md).
 | Existing Kubernetes Floating IP controllers, e.g. [hcloud-ip-floater](https://github.com/costela/hcloud-ip-floater), [hcloud-fip-controller](https://github.com/cbeneke/hcloud-fip-controller) | in-cluster | at the time of writing not actively maintained, or built around Services of type `LoadBalancer` instead of a `hostNetwork` ingress |
 | DNS with several A/AAAA records | free | clients cache, switching is unreliable |
 
-## Planned features
+## Features
 
 - Any number of Floating IPs (IPv4 and IPv6) as one group.
 - Leader election with a Kubernetes `Lease`; works without the Hetzner Cloud Controller Manager.
@@ -61,14 +88,14 @@ Details: [docs/design.md](docs/design.md).
 - Uses the Hetzner API sparingly: a few requests per minute in steady state.
 - Prometheus metrics, Kubernetes Events, structured logs.
 - Hardened, minimal pod: non-root, read-only root filesystem, no capabilities, no `hostNetwork`.
-- Container image for amd64 and arm64, Helm chart.
+- Helm chart; container image for amd64 and arm64 (built by the release workflow).
 
 ## Roadmap
 
-1. Requirements and design (this commit)
-2. Core agent: lease, health gate, assignment, reconcile, graceful handover
-3. Container image, Helm chart, documentation for installation and operation
-4. Measured failover times on real Hetzner Cloud servers, published in the docs
+1. Requirements and design: done
+2. Core agent: lease, health gate, assignment, reconcile, graceful handover: done
+3. Container image, Helm chart, documentation for installation and operation: done, alpha releases only
+4. Measured failover times on real Hetzner Cloud servers, published in the docs: open
 5. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
    network interface
 
