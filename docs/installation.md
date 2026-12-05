@@ -57,6 +57,8 @@ signed with cosign (keyless); see the release notes for how to verify them.
 All values with their defaults are documented in
 [charts/hcloud-fip-ha/values.yaml](../charts/hcloud-fip-ha/values.yaml).
 
+To pin the image by digest, set `image.digest`, or put both into the tag: `image.tag: 0.1.0@sha256:...`.
+
 ## 4. Check
 
 ```sh
