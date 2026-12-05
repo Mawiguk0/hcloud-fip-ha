@@ -1,0 +1,150 @@
+{{- if and (not .Values.floatingIPs.selector) (not .Values.floatingIPs.names) }}
+{{- fail "Set floatingIPs.selector or floatingIPs.names." }}
+{{- end }}
+{{- if and .Values.floatingIPs.selector .Values.floatingIPs.names }}
+{{- fail "Set only one of floatingIPs.selector and floatingIPs.names." }}
+{{- end }}
+{{- if and (not .Values.token.existingSecret) (not .Values.token.value) }}
+{{- fail "Set token.existingSecret (recommended) or token.value." }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "hcloud-fip-ha.selectorLabels" . | nindent 6 }}
+  updateStrategy:
+    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hcloud-fip-ha.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        {{- if .Values.token.value }}
+        checksum/token: {{ .Values.token.value | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "hcloud-fip-ha.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hcloud-fip-ha
+          image: {{ include "hcloud-fip-ha.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- if .Values.floatingIPs.selector }}
+            - --floating-ip-selector={{ .Values.floatingIPs.selector }}
+            {{- else }}
+            - --floating-ips={{ join "," .Values.floatingIPs.names }}
+            {{- end }}
+            - --lease-name={{ include "hcloud-fip-ha.leaseName" . }}
+            - --lease-duration={{ .Values.leaderElection.leaseDuration }}
+            - --renew-deadline={{ .Values.leaderElection.renewDeadline }}
+            - --retry-period={{ .Values.leaderElection.retryPeriod }}
+            {{- range .Values.healthChecks }}
+            - --health-check={{ . }}
+            {{- end }}
+            - --health-interval={{ .Values.health.interval }}
+            - --health-timeout={{ .Values.health.timeout }}
+            - --health-unhealthy-after={{ .Values.health.unhealthyAfter }}
+            - --health-healthy-after={{ .Values.health.healthyAfter }}
+            {{- with .Values.health.httpStatus }}
+            - --health-http-status={{ join "," . }}
+            {{- end }}
+            - --reconcile-interval={{ .Values.reconcileInterval }}
+            - --handover-timeout={{ .Values.handoverTimeout }}
+            - --release-on-cordon={{ .Values.releaseOnCordon }}
+            - --ratelimit-reserve={{ .Values.rateLimitReserve }}
+            - --token-file=/var/run/secrets/hcloud/token
+            - --listen-address=:{{ .Values.metrics.port }}
+            - --log-level={{ .Values.log.level }}
+            - --log-format={{ .Values.log.format }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: hcloud-token
+              mountPath: /var/run/secrets/hcloud
+              readOnly: true
+      volumes:
+        - name: hcloud-token
+          secret:
+            secretName: {{ include "hcloud-fip-ha.secretName" . }}
+            items:
+              - key: {{ .Values.token.key }}
+                path: token
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

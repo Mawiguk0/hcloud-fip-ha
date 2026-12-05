@@ -1,0 +1,21 @@
+hcloud-fip-ha is installed. It runs on the nodes selected by nodeSelector, affinity and tolerations.
+
+NOTE: hcloud-fip-ha is alpha software, a proof of concept that is still being tested. Do not rely on it for
+production traffic yet.
+
+Who holds the Floating IPs:
+
+  kubectl -n {{ .Release.Namespace }} get lease {{ include "hcloud-fip-ha.leaseName" . }}
+
+What happened:
+
+  kubectl -n {{ .Release.Namespace }} get events --field-selector involvedObject.name={{ include "hcloud-fip-ha.leaseName" . }}
+
+{{- if not .Values.healthChecks }}
+
+WARNING: no health check is configured. A node counts as healthy as long as the agent runs, even if the
+ingress on it does not answer. Set healthChecks, for example to the readiness endpoint of the ingress.
+{{- end }}
+
+The Floating IPs have to be configured on the network interface of every candidate node. See
+https://github.com/Mawiguk0/hcloud-fip-ha/blob/main/docs/prerequisites.md

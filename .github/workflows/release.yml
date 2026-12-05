@@ -1,0 +1,114 @@
+name: release
+
+# Builds and publishes the container image and the Helm chart for a tag like v1.2.3 (NFR-7):
+# image for amd64 and arm64 with SBOM and provenance, image and chart signed with cosign (keyless).
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the GitHub release
+      packages: write # push image and chart to GHCR
+      id-token: write # keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - run: go test -race ./...
+
+      - name: Version and names
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          owner="$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")"
+          {
+            echo "version=$version"
+            echo "image=ghcr.io/$owner/hcloud-fip-ha"
+            echo "charts=ghcr.io/$owner/charts"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          docker login ghcr.io --username "$ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          helm registry login ghcr.io --username "$ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+
+      - name: Build and push the image
+        id: image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          docker buildx create --use
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg "VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --sbom=true --provenance=mode=max \
+            --tag "$IMAGE:$VERSION" \
+            --metadata-file image.json \
+            --push .
+          echo "digest=$(jq -r '."containerimage.digest"' image.json)" >>"$GITHUB_OUTPUT"
+
+      - name: Sign the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Package, push and sign the chart
+        env:
+          CHARTS: ${{ steps.meta.outputs.charts }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          helm package charts/hcloud-fip-ha --version "$VERSION" --app-version "$VERSION"
+          helm push "hcloud-fip-ha-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee push.log
+          digest="$(awk '/^Digest:/ {print $2}' push.log)"
+          cosign sign --yes "$CHARTS/hcloud-fip-ha@$digest"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          CHARTS: ${{ steps.meta.outputs.charts }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          identity="^$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/tags/"
+          cat >notes.md <<EOF
+          > Alpha / proof of concept, still being tested. Do not rely on it for production traffic yet.
+
+          - Image: \`$IMAGE:$VERSION\` (\`$DIGEST\`), linux/amd64 and linux/arm64
+          - Chart: \`oci://$CHARTS/hcloud-fip-ha\`, version \`$VERSION\`
+
+          Verify the signature of the image:
+
+          \`\`\`sh
+          cosign verify $IMAGE@$DIGEST \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
+            --certificate-identity-regexp '$identity'
+          \`\`\`
+          EOF
+          flags=(--notes-file notes.md --generate-notes)
+          # Anything with a pre-release part (1.2.3-alpha.1) or below 1.0.0 is marked as a pre-release.
+          case "$VERSION" in *-* | 0.*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" "hcloud-fip-ha-$VERSION.tgz"
