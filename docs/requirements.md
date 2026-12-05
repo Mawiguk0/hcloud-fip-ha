@@ -1,6 +1,7 @@
 # Requirements
 
-Status: draft. Keys like `FR-3` are stable, so issues and pull requests can refer to them.
+Status: implemented, except where noted. Keys like `FR-3` are stable, so issues and pull requests can refer to them.
+How each requirement is met is described in [design.md](design.md).
 
 ## Context
 
@@ -70,7 +71,7 @@ and the ingress itself.
 
 - **NFR-1 Failover times.** Planned handover: about 1 second plus the time Hetzner needs to reroute the IP. Hard
   failure: lease duration plus the time Hetzner needs to reroute. Default lease duration about 6 seconds, so under 10
-  seconds overall. The reroute time of Hetzner is not documented; it gets measured and published.
+  seconds overall. The reroute time of Hetzner is not documented; it gets measured and published (not done yet).
 - **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the
   project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
   not call the API.
@@ -78,11 +79,11 @@ and the ingress itself.
 - **NFR-4 Pod security.** Non-root, read-only root filesystem, all capabilities dropped, no `hostNetwork`, compatible
   with the Pod Security Standard `restricted`.
 - **NFR-5 RBAC.** Only what is needed: `leases` in the own namespace (get, create, update), `nodes` (get, list,
-  watch), `events` (create).
+  watch), `events` (create, patch; `patch` is how client-go counts repeated events).
 - **NFR-6 Secrets.** Hetzner token from a Kubernetes Secret (file mount preferred). Never in logs, events, metrics or
   error messages. Documentation recommends a dedicated token for this tool.
 - **NFR-7 Supply chain.** Dependencies and CI actions pinned (actions by commit SHA), updates through Renovate,
-  images for amd64 and arm64 with SBOM, signed with cosign (keyless).
+  images for amd64 and arm64 with SBOM, signed with cosign (keyless). Alpha pre-releases only so far.
 - **NFR-8 Kubernetes versions.** The three newest minor versions.
 - **NFR-9 Testability.** The Hetzner API behind an interface; unit tests with a fake; end-to-end tests in kind against
   a mock of the Hetzner API; optional manual tests on real servers.
@@ -98,5 +99,7 @@ and the ingress itself.
   IPs stay where they are, which is the right thing if the holder is still fine.
 - **Hetzner API down.** No failover possible; the agent retries and reports it.
 - **Open connections** to the old holder break on failover. Clients have to reconnect.
-- **Order on node shutdown.** The ingress must keep serving until the IPs have moved. Needs graceful node shutdown in
-  the kubelet and suitable priorities, or a `preStop` delay in the ingress. To be documented with examples.
+- **Order on node shutdown.** The ingress must keep serving until the IPs have moved. Needs a drain before the
+  shutdown, or graceful node shutdown in the kubelet and suitable priorities, or a `preStop` delay in the ingress.
+  See [prerequisites.md](prerequisites.md#4-order-on-node-shutdown).
+- **Server mapping is read once.** A changed annotation on the Node takes effect after a restart of the agent.

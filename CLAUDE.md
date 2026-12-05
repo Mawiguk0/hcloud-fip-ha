@@ -18,8 +18,10 @@ This repository is public from the first commit. Everything committed here is vi
 ## Development
 
 - Go version: see `go.mod` (the `go` command downloads the toolchain if needed).
-- `make test`, `make lint` (needs golangci-lint v2), `make build`.
+- `make test`, `make lint` (builds the pinned golangci-lint into `bin/tools/`), `make build`, `make chart-lint`,
+  `make e2e` (kind against the Hetzner API mock, with a kubeconfig of its own).
 - Requirements: `docs/requirements.md` (keys like `FR-3` are stable, refer to them in commits and PRs).
 - Design: `docs/design.md`. Update it when the implementation deviates.
-- The Hetzner API sits behind an interface in `internal/`; unit tests use a fake, never the real API.
+- The Hetzner API sits behind an interface in `internal/hetzner`; unit tests use `hetznerfake`, the client tests and
+  the end-to-end tests use the HTTP mock `hetznermock`. Never the real API.
 - Tests against real Hetzner servers cost money and move real traffic: only manually and with the owner's consent.

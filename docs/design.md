@@ -1,19 +1,22 @@
-# Design (draft)
+# Design
 
-This is the rough plan. It is refined during implementation; open points are marked as such.
+This describes the implementation. Where it deviates from the first draft, the reason is given under
+[Decisions](#decisions-made-during-implementation).
 
 ## Components
 
 One static Go binary, `hcloud-fip-ha`, running as a DaemonSet pod on every candidate node. Inside one process:
 
-| Part | Task |
-|---|---|
-| Health checker | Runs the configured checks against the own node (via `status.hostIP`, no `hostNetwork` needed), applies the hysteresis (FR-3, FR-4) |
-| Node watcher | Watches the own `Node` object: cordon (FR-10), server ID (FR-7) |
-| Elector | `k8s.io/client-go/tools/leaderelection` with a `Lease`, `ReleaseOnCancel: true`. Competes only while healthy and not cordoned |
-| Assigner | As leader: assigns the Floating IPs, waits for the Hetzner action to finish, reconciles periodically (FR-5, FR-8) |
-| Hetzner client | `github.com/hetznercloud/hcloud-go/v2` behind a small interface, so tests can use a fake |
-| HTTP server | `/healthz`, `/readyz`, `/metrics` |
+| Part | Package | Task |
+|---|---|---|
+| Health checker | `internal/health` | Runs the configured checks against the own node (via `status.hostIP`, no `hostNetwork` needed), applies the hysteresis (FR-3, FR-4) |
+| Node watcher | `internal/node` | Watches the own `Node` object: cordon (FR-10), mapping to the Hetzner server (FR-7) |
+| Agent | `internal/agent` | Competes for the `Lease` with `k8s.io/client-go/tools/leaderelection` while the node is healthy and not cordoned; starts and stops the assigner; handover on shutdown (FR-2, FR-9) |
+| Assigner | `internal/assigner` | As leader: assigns the Floating IPs, waits for the Hetzner action to finish, retries with backoff, reconciles periodically (FR-5, FR-8) |
+| Hetzner client | `internal/hetzner` | `github.com/hetznercloud/hcloud-go/v2` behind a small interface. `hetznerfake` is an in-memory fake for unit tests, `hetznermock` an HTTP mock of the API for the client tests and the end-to-end tests |
+| Metrics | `internal/metrics` | Prometheus metrics (FR-14) |
+| Configuration | `internal/config` | Flags and environment variables |
+| HTTP server | `cmd/hcloud-fip-ha` | `/healthz`, `/readyz`, `/metrics` (FR-15) |
 
 ## Flow
 
@@ -29,68 +32,125 @@ One static Go binary, `hcloud-fip-ha`, running as a DaemonSet pod on every candi
 
 - **Hard failure of the leader:** its lease is not renewed. After the lease duration a healthy candidate acquires it
   and assigns the IPs.
-- **Planned handover:** the leader releases the lease (`ReleaseOnCancel`). A candidate acquires it within about one
-  retry period and assigns the IPs. The old leader waits until the IPs are no longer assigned to its server, bounded
-  by a timeout, then exits.
+- **Planned handover:** the leader stops its assigner, then releases the lease. A candidate acquires it within about
+  one retry period and assigns the IPs. On shutdown the old leader waits until the IPs are no longer assigned to its
+  server, bounded by a timeout, then exits.
+- **Leader loses the Kubernetes API:** it cannot renew, stops its assigner after the renew deadline and competes
+  again. It never assigns anything without holding the lease.
 - **Split brain** is not possible on the Hetzner side: an IP is assigned to exactly one server, and the last
-  assignment wins. The lease prevents ping-pong between two nodes that both think they should hold it.
+  assignment wins. The lease prevents ping-pong between two nodes that both think they should hold the IPs.
 
-## Timing (defaults, to be tuned by measurement)
+### Ordering on the way out
+
+When a leader gives up the lease on purpose, it first cancels the assigner and waits for it to return, and only then
+releases the lease. An assign request of the old leader that is still in flight could otherwise reach Hetzner after
+the request of the new leader and win. The periodic reconcile of the new leader is the second line of defence.
+
+### Readiness
+
+An agent is ready once it has seen its Node, knows its Hetzner server and has a verdict from the health checks
+(healthy, or unhealthy after the configured number of failures). Readiness says nothing about leadership; a standby is
+ready. The DaemonSet rollout uses it to wait until the replaced agent can take over again before it replaces the next
+one.
+
+## Timing (defaults)
 
 | Parameter | Default | Note |
 |---|---|---|
-| Lease duration | 6 s | Upper bound for detecting a dead leader |
+| Lease duration | 6 s | Upper bound for detecting a dead leader. Whole seconds |
 | Renew deadline | 4 s | Leader gives up if it cannot renew within this time |
-| Retry period | 1 s | How often candidates try to acquire |
-| Health check interval | 1 s | |
+| Retry period | 1 s | How often candidates try to acquire (client-go adds jitter) |
+| Health check interval / timeout | 1 s / 1 s | |
 | Unhealthy after / healthy after | 3 / 5 checks | Hysteresis |
-| Reconcile interval | 30 s | API budget: 2 requests per minute per IP |
+| Reconcile interval | 30 s | One API request per reconcile, for the whole group |
+| Retry backoff after API errors | 0.25 s, doubling up to 10 s | |
 | Handover wait on SIGTERM | 10 s | |
 
-Expected failover: hard failure ≈ 6 s + Hetzner reroute; planned ≈ 1 s + Hetzner reroute. The reroute time is
-measured during development and documented.
+Expected failover: hard failure ≈ 6 to 8 s + Hetzner reroute; planned ≈ 1 to 2 s + Hetzner reroute. The reroute
+time of Hetzner still has to be measured on real servers (roadmap).
 
 ## Hetzner API usage
 
-- Find the Floating IPs: `GET /floating_ips?label_selector=...` (or by name), at startup and when becoming leader.
-- Find the own server: from `spec.providerID`, otherwise `GET /servers?name=<node>`; cached.
-- Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action until it is finished.
-- Reconcile: `GET /floating_ips/{id}`.
-- Rate limit: read `RateLimit-Remaining` from the responses, export it as a metric, back off when it gets low.
-- Standby nodes make no API calls apart from the server lookup at startup.
+- Find the Floating IPs: one `GET /floating_ips` (with `label_selector`, or all of them filtered by name or ID on the
+  client side), when becoming leader and at every reconcile. This one request also is the reconcile: it returns the
+  current assignment of every IP.
+- Find the own server: from an annotation or `spec.providerID` without a request, otherwise `GET /servers?name=`,
+  once at startup.
+- Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action every 250 ms until it is finished. Several
+  IPs are assigned in parallel.
+- Handover on shutdown: the old leader polls `GET /floating_ips` once per second until the IPs are gone, for at most
+  the handover timeout.
+- Rate limit: `RateLimit-Remaining` is read from every response and exported. Below the reserve (default 300) the
+  leader reconciles four times less often. Assignments after becoming leader are never delayed.
+- Standby nodes make no API calls, apart from the server lookup at startup if it is needed.
+- The retries built into hcloud-go are switched off. The assigner does its own, because it knows whether a call is
+  urgent.
+
+Steady state: 120 requests per hour per group, of 3600 per project.
 
 ## Configuration
 
-Flags with matching environment variables, set by the Helm chart. Planned options:
-
-- Floating IPs: label selector or list of names/IDs
-- Lease name and namespace
-- Health checks: type (`http`, `tcp`), port, path, expected status, interval, thresholds
-- Timing parameters from the table above
-- Cordon behaviour on/off
-- Path of the token file
-- Log level and format, metrics address
+Flags with matching environment variables (`--lease-duration` is `FIP_HA_LEASE_DURATION`), set by the Helm chart.
+The full list is in [installation.md](installation.md#configuration-reference).
 
 ## Security
 
-- RBAC as in NFR-5. No cluster-wide write permissions.
-- Token from a mounted Secret. Hetzner tokens are valid for a whole project, so a dedicated token is recommended; it
-  can be revoked without affecting other tools.
-- Pod: non-root, read-only root filesystem, no capabilities, no `hostNetwork`, seccomp `RuntimeDefault`.
+- RBAC (NFR-5): a `Role` for the one `Lease` (get, update by name; create) and for `events` (create, patch) in the
+  own namespace, and a `ClusterRole` for `nodes` (get, list, watch). No cluster-wide write permissions.
+- Token (NFR-6) from a mounted Secret. It is read for every request and set in an HTTP transport of our own, so it is
+  never part of a struct that gets logged, and a rotated token works without a restart. A test checks that it does
+  not show up in error messages; the end-to-end test checks the logs.
+- Pod (NFR-4): non-root, read-only root filesystem, no capabilities, no `hostNetwork`, seccomp `RuntimeDefault`. The
+  end-to-end test runs the agent in a namespace that enforces the Pod Security Standard `restricted`.
+- Image: distroless static, pinned by digest.
 
-## Repository layout (planned)
+## Repository layout
 
 ```text
-cmd/hcloud-fip-ha/   main package
-internal/            health, election, assigner, hcloud client, config
-charts/hcloud-fip-ha Helm chart
-docs/                requirements, design, operation
-test/e2e/            kind-based tests with a Hetzner API mock
+cmd/hcloud-fip-ha/       main package
+internal/                agent, assigner, config, health, hetzner (client, fake, mock), metrics, node
+charts/hcloud-fip-ha/    Helm chart
+docs/                    requirements, design, prerequisites, installation, operation
+test/e2e/                kind-based tests with the Hetzner API mock
 ```
+
+## Testing
+
+- Unit tests per package. The agent tests run several agents against a fake Kubernetes API and the in-memory Hetzner
+  fake and cover handover on unhealthy, cordon and shutdown, the leader losing the Kubernetes API, no failback, and
+  that standbys make no Hetzner calls.
+- The real Hetzner client is tested against `hetznermock` over HTTP.
+- `make e2e` creates a kind cluster with three candidates, installs the chart and exercises drift correction, cordon,
+  an unhealthy ingress, graceful shutdown, a frozen leader node (`docker pause`) and a rollout.
+- Tests on real Hetzner servers are manual and need the consent of whoever pays for them.
+
+## Decisions made during implementation
+
+- **One list request instead of one `GET` per IP.** The draft planned `GET /floating_ips/{id}` per IP for the
+  reconcile. Listing the group costs one request regardless of the number of IPs and also picks up IPs that were
+  added to the group.
+- **No lookup of the Floating IPs at startup.** Only the leader needs them, so standbys stay off the API entirely.
+- **Events need `patch` as well as `create`.** client-go counts repeated events by patching the existing one.
+  Without `patch` every repetition would be logged as an error.
+- **The lease duration has to be whole seconds.** Kubernetes stores it as an integer. Sub-second values would be
+  rounded to zero and the lease would count as expired at once, so the configuration rejects them.
+- **Two Kubernetes clients.** The one for the lease has a request timeout of half the renew deadline, so a hanging
+  request cannot outlive the lease. The one for the Node watch has none, because a timeout would cut off the watch.
+- **Identity with a random suffix.** The holder identity is `<node>_<suffix>`, so two agents that exist on one node
+  for a moment during a rollout are told apart.
+- **Node to server mapping by annotation or label on the Node** (`hcloud-fip-ha/server-id`,
+  `hcloud-fip-ha/server-name`) instead of a flag: a DaemonSet has the same flags on every node.
+- **A provider ID that is not `hcloud://`** (RKE2 and k3s set their own without a cloud controller manager) is
+  ignored, and the node name decides.
+- **An empty group is retried at the reconcile interval**, not with the fast backoff: it is a configuration problem,
+  and retrying fast would only use up the API budget.
+- **golangci-lint is built from source in `make lint`.** Released binaries refuse to lint code that targets a newer
+  Go version than the one they were built with.
 
 ## Open points
 
 - Detecting a broken public path of the leader (see requirements, "Known limits").
 - Whether to offer optional management of the IP addresses on the node interface (needs `hostNetwork` and
   `NET_ADMIN`, so not in the default).
-- Release process: tags, changelog, image registry (GHCR), chart repository (OCI on GHCR).
+- Measuring Hetzner's reroute time and the end-to-end failover time on real servers.
+- Leaving alpha: needs the measurements above and some weeks of real operation.

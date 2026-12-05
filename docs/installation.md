@@ -1,0 +1,118 @@
+# Installation
+
+Read [prerequisites.md](prerequisites.md) first: the Floating IPs have to be configured on the nodes, and the ingress
+has to listen on them, before `hcloud-fip-ha` can do anything useful.
+
+> **Alpha / proof of concept.** `hcloud-fip-ha` is still being tested on real servers. Only pre-releases
+> (`0.x.y-alpha.n`) exist; pin the exact version, and expect flags and chart values to change.
+
+## 1. Label the Floating IPs
+
+A label is the easiest way to say which Floating IPs belong to the group:
+
+```sh
+hcloud floating-ip add-label ingress-v4 role=ingress
+hcloud floating-ip add-label ingress-v6 role=ingress
+```
+
+## 2. Create the Secret with the token
+
+Pass the token through a file or stdin, so it does not end up in your shell history:
+
+```sh
+kubectl -n kube-system create secret generic hcloud-fip-ha --from-file=token=/path/to/token-file
+```
+
+With GitOps, create the Secret with your secret management (External Secrets, Sealed Secrets, SOPS, ...) and refer to
+it with `token.existingSecret`. The agent reads the file for every request, so a rotated token is picked up without a
+restart once the kubelet has updated the mounted Secret.
+
+## 3. Install the chart
+
+```yaml
+# values.yaml
+floatingIPs:
+  selector: role=ingress
+
+token:
+  existingSecret: hcloud-fip-ha
+
+# The readiness endpoint of your ingress on the node, see prerequisites.md.
+healthChecks:
+  - http://:9000/ping
+
+# The nodes that may carry the IPs: the same ones the ingress runs on.
+nodeSelector:
+  node-role.example.com/edge: "true"
+```
+
+```sh
+helm install hcloud-fip-ha oci://ghcr.io/mawiguk0/charts/hcloud-fip-ha \
+  --version <version> --namespace kube-system --values values.yaml
+```
+
+Versions are listed on the [releases page](https://github.com/Mawiguk0/hcloud-fip-ha/releases). Image and chart are
+signed with cosign (keyless); see the release notes for how to verify them.
+
+All values with their defaults are documented in
+[charts/hcloud-fip-ha/values.yaml](../charts/hcloud-fip-ha/values.yaml).
+
+## 4. Check
+
+```sh
+# One agent per candidate node, all Running and Ready.
+kubectl -n kube-system get pods -l app.kubernetes.io/name=hcloud-fip-ha -o wide
+
+# HOLDER is the node that holds the Floating IPs.
+kubectl -n kube-system get lease hcloud-fip-ha
+
+# What happened so far.
+kubectl -n kube-system get events --field-selector involvedObject.name=hcloud-fip-ha
+
+# The same from Hetzner's point of view.
+hcloud floating-ip list
+```
+
+Then try a planned handover in a quiet moment: `kubectl cordon <holder>`, watch the lease move, `kubectl uncordon`.
+The IPs stay on the new node; there is no automatic failback.
+
+## Several groups
+
+One release manages one group. For a second group (other Floating IPs, possibly other nodes) install the chart a
+second time with another release name. The lease is named after the release, so the groups are independent.
+
+## Configuration reference
+
+The chart sets command line flags. Every flag can also be given as an environment variable: `--lease-duration` is
+`FIP_HA_LEASE_DURATION`. A flag wins over its environment variable.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--floating-ip-selector` | | Hetzner label selector for the Floating IPs of the group |
+| `--floating-ips` | | Names or IDs instead of a selector, comma separated |
+| `--health-check` | none | Health check, repeatable: `http://`, `https://`, `https+insecure://` or `tcp://` |
+| `--health-interval` | `1s` | Time between two rounds of checks |
+| `--health-timeout` | `1s` | Timeout of a single check |
+| `--health-unhealthy-after` | `3` | Failed rounds in a row until the node counts as unhealthy |
+| `--health-healthy-after` | `5` | Passed rounds in a row until the node counts as healthy |
+| `--health-http-status` | any 2xx | HTTP status codes that count as a pass |
+| `--lease-name` | `hcloud-fip-ha` | Name of the Lease (the chart uses the release name) |
+| `--lease-namespace` | `$POD_NAMESPACE` | Namespace of the Lease |
+| `--lease-duration` | `6s` | Time after which a dead leader is replaced. Whole seconds |
+| `--renew-deadline` | `4s` | Time after which a leader that cannot reach the Kubernetes API gives up |
+| `--retry-period` | `1s` | Time between attempts to acquire or renew the lease |
+| `--reconcile-interval` | `30s` | How often the leader checks the assignment (one API request each) |
+| `--handover-timeout` | `10s` | How long a leader that shuts down waits for a successor |
+| `--release-on-cordon` | `true` | Give up the lease while the node is cordoned |
+| `--ratelimit-reserve` | `300` | Reconcile less often below this number of remaining API requests |
+| `--token-file` | `/var/run/secrets/hcloud/token` | File with the API token (`$HCLOUD_TOKEN` is used if it is set and no file is given) |
+| `--node-name` | `$NODE_NAME` | Name of the node |
+| `--host-ip` | `$HOST_IP` | Address of the node, for health checks without a host |
+| `--listen-address` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `--log-level` | `info` | `debug`, `info`, `warn` or `error` |
+| `--log-format` | `json` | `json` or `text` |
+
+## Uninstall
+
+`helm uninstall` removes the agents. The Floating IPs stay assigned to the server that held them last; nothing is
+unassigned.

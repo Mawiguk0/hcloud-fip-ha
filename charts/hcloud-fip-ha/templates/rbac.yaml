@@ -1,0 +1,65 @@
+{{- if .Values.rbac.create }}
+# NFR-5: the lease and events in the own namespace, read access to nodes. Nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: [{{ include "hcloud-fip-ha.leaseName" . | quote }}]
+    verbs: ["get", "update"]
+  # "create" cannot be restricted to a name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  # "patch" is used to count repeated events instead of creating new ones.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "hcloud-fip-ha.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hcloud-fip-ha.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}-{{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "hcloud-fip-ha.fullname" . }}-{{ .Release.Namespace }}
+  labels:
+    {{- include "hcloud-fip-ha.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "hcloud-fip-ha.fullname" . }}-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hcloud-fip-ha.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
