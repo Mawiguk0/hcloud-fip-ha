@@ -26,6 +26,10 @@ const ensureTimeout = time.Minute
 // ErrNoFloatingIPs is returned if the selection matches no Floating IP.
 var ErrNoFloatingIPs = errors.New("the selection matches no Floating IP")
 
+// ErrLeadershipUnconfirmed is returned if Floating IPs would have to be moved, but the guard could not confirm
+// that this agent still holds the lease.
+var ErrLeadershipUnconfirmed = errors.New("not assigning, leadership could not be confirmed")
+
 // Recorder receives events worth showing to an operator (FR-13).
 type Recorder interface {
 	Event(eventType, reason, message string)
@@ -52,9 +56,13 @@ type Config struct {
 	// RateLimitReserve: if fewer requests than this remain in the rate limit window, periodic reconciles run
 	// four times less often. Assignments after becoming leader are never delayed.
 	RateLimitReserve int
-	Logger           *slog.Logger
-	Recorder         Recorder
-	Metrics          Metrics
+	// Guard is asked before Floating IPs are moved. It returns an error unless it is certain that this agent
+	// still holds the lease. The context the assigner runs with is not enough for that: it is cancelled late
+	// if the process was frozen in between. May be nil.
+	Guard    func(ctx context.Context) error
+	Logger   *slog.Logger
+	Recorder Recorder
+	Metrics  Metrics
 }
 
 // Assigner assigns the Floating IPs of the group to one server and keeps them there.
@@ -86,6 +94,11 @@ func (a *Assigner) Run(ctx context.Context) {
 			// A configuration problem. Retrying fast would only burn the API budget.
 			a.reportError(&failing, "NoFloatingIPs", err)
 			wait = a.cfg.ReconcileInterval
+		case errors.Is(err, ErrLeadershipUnconfirmed):
+			// The leader election ends this loop soon, or the lease is renewed and the next attempt works.
+			a.reportError(&failing, "LeadershipUnconfirmed", err)
+			wait = backoff
+			backoff = min(backoff*2, a.cfg.RetryMax)
 		case err != nil:
 			a.reportError(&failing, "AssignmentFailed", err)
 			wait = backoff
@@ -149,9 +162,9 @@ func (a *Assigner) reconcileInterval() time.Duration {
 
 // Ensure assigns every Floating IP of the group that is not on the own server. It returns the Floating IPs it
 // moved. IPs that are already assigned correctly cost no request beyond the one list call.
-func (a *Assigner) Ensure(ctx context.Context) (moved []hetzner.FloatingIP, err error) {
+func (a *Assigner) Ensure(parent context.Context) (moved []hetzner.FloatingIP, err error) {
 	// An action that never finishes must not block the leader for good; the next attempt starts over.
-	ctx, cancel := context.WithTimeout(ctx, ensureTimeout)
+	ctx, cancel := context.WithTimeout(parent, ensureTimeout)
 	defer cancel()
 
 	ips, err := a.cfg.Client.FloatingIPs(ctx)
@@ -165,15 +178,31 @@ func (a *Assigner) Ensure(ctx context.Context) (moved []hetzner.FloatingIP, err 
 		return nil, ErrNoFloatingIPs
 	}
 
-	var (
-		mu   sync.Mutex
-		errs []error
-		wg   sync.WaitGroup
-	)
+	var elsewhere []hetzner.FloatingIP
 	for _, ip := range ips {
-		if ip.ServerID == a.cfg.ServerID {
-			continue
+		if ip.ServerID != a.cfg.ServerID {
+			elsewhere = append(elsewhere, ip)
 		}
+	}
+	if len(elsewhere) == 0 {
+		a.cfg.Metrics.Reconcile(len(ips), 0, nil)
+		return nil, nil
+	}
+	if a.cfg.Guard != nil {
+		if err := a.cfg.Guard(ctx); err != nil {
+			err = fmt.Errorf("%w: %w", ErrLeadershipUnconfirmed, err)
+			a.cfg.Metrics.Reconcile(len(ips), len(elsewhere), err)
+			return nil, err
+		}
+	}
+
+	var (
+		mu     sync.Mutex
+		errs   []error
+		failed []hetzner.FloatingIP
+		wg     sync.WaitGroup
+	)
+	for _, ip := range elsewhere {
 		wg.Go(func() {
 			start := time.Now()
 			err := a.cfg.Client.Assign(ctx, ip.ID, a.cfg.ServerID)
@@ -182,17 +211,49 @@ func (a *Assigner) Ensure(ctx context.Context) (moved []hetzner.FloatingIP, err 
 			defer mu.Unlock()
 			if err != nil {
 				errs = append(errs, err)
+				failed = append(failed, ip)
 				return
 			}
 			moved = append(moved, ip)
 		})
 	}
 	wg.Wait()
-	slices.SortFunc(moved, func(x, y hetzner.FloatingIP) int { return strings.Compare(x.Name, y.Name) })
+	byName := func(x, y hetzner.FloatingIP) int { return strings.Compare(x.Name, y.Name) }
+	slices.SortFunc(moved, byName)
+	slices.SortFunc(failed, byName)
 
+	if parent.Err() != nil {
+		a.reportInterrupted(moved, failed)
+	}
 	err = errors.Join(errs...)
 	a.cfg.Metrics.Reconcile(len(ips), len(errs), err)
 	return moved, err
+}
+
+// reportInterrupted is called when the leadership ended while assignments were in flight. Run reports nothing
+// in that case, but the requests were sent: Hetzner carries out an assignment it has accepted, whether or not
+// anybody waits for the result. Without this, such a move would show up nowhere on this node.
+func (a *Assigner) reportInterrupted(moved, unknown []hetzner.FloatingIP) {
+	if len(moved) > 0 {
+		a.cfg.Logger.Warn("assigned Floating IPs while the leadership ended", "server", a.cfg.ServerID,
+			"floatingIPs", describe(moved))
+	}
+	if len(unknown) > 0 {
+		a.cfg.Logger.Warn("the leadership ended while assignments were in flight, their outcome is unknown",
+			"server", a.cfg.ServerID, "floatingIPs", describe(unknown))
+	}
+	if len(moved)+len(unknown) > 0 {
+		a.cfg.Recorder.Event(EventWarning, "AssignmentInterrupted", fmt.Sprintf(
+			"Assignments to server %d were sent while the leadership ended: %s finished, the outcome of %s is unknown",
+			a.cfg.ServerID, orNone(describe(moved)), orNone(describe(unknown))))
+	}
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 func (a *Assigner) warnAboutMissing(found []hetzner.FloatingIP) {

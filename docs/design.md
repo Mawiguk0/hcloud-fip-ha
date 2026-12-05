@@ -36,7 +36,7 @@ One static Go binary, `hcloud-fip-ha`, running as a DaemonSet pod on every candi
   one retry period and assigns the IPs. On shutdown the old leader waits until the IPs are no longer assigned to its
   server, bounded by a timeout, then exits.
 - **Leader loses the Kubernetes API:** it cannot renew, stops its assigner after the renew deadline and competes
-  again. It never assigns anything without holding the lease.
+  again. It never assigns anything without holding the lease, see [the fence](#the-fence-in-front-of-every-assignment).
 - **Split brain** is not possible on the Hetzner side: an IP is assigned to exactly one server, and the last
   assignment wins. The lease prevents ping-pong between two nodes that both think they should hold the IPs.
 
@@ -45,6 +45,32 @@ One static Go binary, `hcloud-fip-ha`, running as a DaemonSet pod on every candi
 When a leader gives up the lease on purpose, it first cancels the assigner and waits for it to return, and only then
 releases the lease. An assign request of the old leader that is still in flight could otherwise reach Hetzner after
 the request of the new leader and win. The periodic reconcile of the new leader is the second line of defence.
+
+### The fence in front of every assignment
+
+Holding the lease is not something the leader can know just because nobody told it otherwise. client-go cancels the
+context of the leader only after the renew deadline has passed *as seen by the leader election loop*. A process that
+was frozen (SIGSTOP, a stalled or migrated VM, memory pressure) wakes up with that context still alive, while
+another node took the lease and the IPs long ago. If the reconcile timer of the old leader fires first, it sees the
+IPs "elsewhere" and takes them back. The first deployment on real servers showed exactly that.
+
+So the assigner asks a guard before it moves anything (not for the list request, which changes nothing):
+
+1. The agent wraps the lock of the leader election and records when it last wrote the lease with itself as holder,
+   taking the time before the request. An assignment needs a renewal younger than the renew deadline. Another node
+   can take over only after the lease duration, so the difference of the two (2 s by default) is the safety margin.
+   Go measures this with the monotonic clock, which keeps running while a process is stopped.
+2. It reads the Lease and requires itself as the holder. This covers a clock that stood still (a paused VM), and it
+   means that a leader that cannot reach the Kubernetes API does not move anything.
+
+If the guard refuses, the assigner reports `LeadershipUnconfirmed` and tries again with backoff; normally the leader
+election ends its term a moment later. The cost is one Kubernetes request per reconcile that has something to move,
+none in steady state.
+
+What remains: a freeze between the guard and the HTTP request to Hetzner, or a request that is already on its way.
+Hetzner has no fencing token that could close this. The window is milliseconds instead of a reconcile interval, and
+the reconcile of the new leader corrects the result. An assignment whose request was sent while the leadership ended
+is reported as `AssignmentInterrupted`, because Hetzner carries it out whether or not anybody waits for the result.
 
 ### Readiness
 
@@ -66,8 +92,8 @@ one.
 | Retry backoff after API errors | 0.25 s, doubling up to 10 s | |
 | Handover wait on SIGTERM | 10 s | |
 
-Expected failover: hard failure ≈ 6 to 8 s + Hetzner reroute; planned ≈ 1 to 2 s + Hetzner reroute. The reroute
-time of Hetzner still has to be measured on real servers (roadmap).
+Expected failover: hard failure ≈ 6 to 8 s + Hetzner; planned ≈ 1 to 2 s + Hetzner. First measurements put Hetzner
+at 4 to 6 s per assignment, see [operation.md](operation.md#measured-on-real-servers).
 
 ## Hetzner API usage
 
@@ -76,10 +102,12 @@ time of Hetzner still has to be measured on real servers (roadmap).
   current assignment of every IP.
 - Find the own server: from an annotation or `spec.providerID` without a request, otherwise `GET /servers?name=`,
   once at startup.
-- Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action every 250 ms until it is finished. Several
+- Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action every 500 ms until it is finished
+  (Hetzner needs 4 to 6 seconds, so about 10 requests per IP). Several
   IPs are assigned in parallel.
-- Handover on shutdown: the old leader polls `GET /floating_ips` once per second until the IPs are gone, for at most
-  the handover timeout.
+- Handover on shutdown: the old leader polls `GET /floating_ips` once per second until the IPs are listed on another
+  server, for at most the handover timeout. That is when the new leader's request has been accepted, a few seconds
+  before its action is finished.
 - Rate limit: `RateLimit-Remaining` is read from every response and exported. Below the reserve (default 300) the
   leader reconciles four times less often. Assignments after becoming leader are never delayed.
 - Standby nodes make no API calls, apart from the server lookup at startup if it is needed.
@@ -118,10 +146,12 @@ test/e2e/                kind-based tests with the Hetzner API mock
 
 - Unit tests per package. The agent tests run several agents against a fake Kubernetes API and the in-memory Hetzner
   fake and cover handover on unhealthy, cordon and shutdown, the leader losing the Kubernetes API, no failback, and
-  that standbys make no Hetzner calls.
+  that standbys make no Hetzner calls, and a leader whose leader election is stuck (as after a freeze) while another
+  node takes over.
 - The real Hetzner client is tested against `hetznermock` over HTTP.
 - `make e2e` creates a kind cluster with three candidates, installs the chart and exercises drift correction, cordon,
-  an unhealthy ingress, graceful shutdown, a frozen leader node (`docker pause`) and a rollout.
+  an unhealthy ingress, graceful shutdown, a leader node that is frozen (`docker pause`) for longer than the
+  reconcile interval and must not take the IPs back when it wakes up, and a rollout.
 - Tests on real Hetzner servers are manual and need the consent of whoever pays for them.
 
 ## Decisions made during implementation
@@ -144,6 +174,10 @@ test/e2e/                kind-based tests with the Hetzner API mock
   ignored, and the node name decides.
 - **An empty group is retried at the reconcile interval**, not with the fast backoff: it is a configuration problem,
   and retrying fast would only use up the API budget.
+- **A fence in front of every assignment**, added after the first deployment on real servers, see
+  [above](#the-fence-in-front-of-every-assignment). The draft relied on the context of the leader election alone.
+- **`compete` waits for the assigner on every way out**, also when the lease is lost without our doing. client-go
+  does not wait for the callback it starts, and two assigners must not overlap.
 - **golangci-lint is built from source in `make lint`.** Released binaries refuse to lint code that targets a newer
   Go version than the one they were built with.
 
@@ -152,5 +186,7 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - Detecting a broken public path of the leader (see requirements, "Known limits").
 - Whether to offer optional management of the IP addresses on the node interface (needs `hostNetwork` and
   `NET_ADMIN`, so not in the default).
-- Measuring Hetzner's reroute time and the end-to-end failover time on real servers.
+- Measurements on real servers for a holder that is powered off, a Hetzner API outage and a third candidate.
+- G-2: with the defaults a dead holder costs 10 to 12 s. A shorter lease gets closer; Hetzner's 4 to 6 s stay.
+- The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
 - Leaving alpha: needs the measurements above and some weeks of real operation.

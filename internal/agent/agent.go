@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -74,6 +75,8 @@ type Agent struct {
 	recorder record.EventRecorder
 	leaseRef *corev1.ObjectReference
 	assigner *assigner.Assigner
+	// lock is the lock of the current leader election, see confirmLeadership.
+	lock atomic.Pointer[trackedLock]
 
 	started atomic.Bool
 	leader  atomic.Bool
@@ -197,6 +200,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		RetryMin:          a.cfg.RetryMin,
 		RetryMax:          a.cfg.RetryMax,
 		RateLimitReserve:  a.cfg.RateLimitReserve,
+		Guard:             a.confirmLeadership,
 		Logger:            log,
 		Recorder:          eventAdapter{a},
 		Metrics:           a.cfg.Metrics,
@@ -261,16 +265,32 @@ func (a *Agent) compete(ctx context.Context) (wasLeader bool) {
 	workCtx, stopWork := context.WithCancel(context.Background())
 	defer stopWork()
 
+	// The work is the assigner, running in the callback of the leader election. client-go starts that callback
+	// in a goroutine of its own and does not wait for it, so this is tracked here: compete must not return, and
+	// with it a new term must not start, while the assigner of this term is still running.
 	var (
-		workStarted = make(chan struct{})
+		workMu      sync.Mutex
+		workStarted bool
+		workClosed  bool
 		workDone    = make(chan struct{})
 	)
+	stopAndWait := func() {
+		stopWork()
+		workMu.Lock()
+		workClosed = true
+		started := workStarted
+		workMu.Unlock()
+		if started {
+			<-workDone
+		}
+	}
 
-	lock := &resourcelock.LeaseLock{
+	lock := newTrackedLock(&resourcelock.LeaseLock{
 		LeaseMeta:  metav1.ObjectMeta{Namespace: a.cfg.LeaseNamespace, Name: a.cfg.LeaseName},
 		Client:     a.cfg.LeaseKube.CoordinationV1(),
 		LockConfig: resourcelock.ResourceLockConfig{Identity: a.identity, EventRecorder: a.recorder},
-	}
+	})
+	a.lock.Store(lock)
 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 		Lock:            lock,
 		LeaseDuration:   a.cfg.LeaseDuration,
@@ -280,7 +300,13 @@ func (a *Agent) compete(ctx context.Context) (wasLeader bool) {
 		Name:            a.cfg.LeaseName,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: func(leading context.Context) {
-				close(workStarted)
+				workMu.Lock()
+				if workClosed {
+					workMu.Unlock()
+					return
+				}
+				workStarted = true
+				workMu.Unlock()
 				defer close(workDone)
 				// Stop the work as well when the lease is lost without our doing.
 				stop := context.AfterFunc(leading, stopWork)
@@ -323,6 +349,10 @@ func (a *Agent) compete(ctx context.Context) (wasLeader bool) {
 			return
 		case <-ctx.Done():
 			log.Info("shutting down, giving up the lease")
+			if a.leader.Load() {
+				a.recorder.Eventf(a.leaseRef, corev1.EventTypeNormal, "HandingOver",
+					"%s shuts down and gives up the lease", a.cfg.NodeName)
+			}
 		case <-stopped:
 			if electionCtx.Err() != nil {
 				asked <- false
@@ -336,19 +366,21 @@ func (a *Agent) compete(ctx context.Context) (wasLeader bool) {
 			}
 		}
 		leading := a.leader.Load()
-		stopWork()
-		select {
-		case <-workStarted:
-			<-workDone
-		default:
-		}
+		stopAndWait()
 		asked <- leading
 		stopElection()
 	}()
 
 	elector.Run(electionCtx)
 	stopElection()
-	return <-asked
+	wasLeader = <-asked
+	// Also when the lease was lost without our doing: wait for the assigner of this term.
+	stopAndWait()
+	// The callback that sets the flag may have run after the one that clears it.
+	if a.leader.Swap(false) {
+		a.cfg.Metrics.SetLeader(false)
+	}
+	return wasLeader
 }
 
 // handover waits until another node has taken over the Floating IPs (FR-9).

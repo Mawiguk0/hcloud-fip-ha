@@ -17,8 +17,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	typedcoordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
 	"github.com/Mawiguk0/hcloud-fip-ha/internal/health"
 	"github.com/Mawiguk0/hcloud-fip-ha/internal/hetzner"
@@ -47,7 +50,8 @@ func (c *switchCheck) Run(context.Context) error {
 // countingClient counts the calls one agent makes to the Hetzner API.
 type countingClient struct {
 	hetzner.Client
-	calls atomic.Int64
+	calls   atomic.Int64
+	assigns atomic.Int64
 }
 
 func (c *countingClient) FloatingIPs(ctx context.Context) ([]hetzner.FloatingIP, error) {
@@ -57,6 +61,7 @@ func (c *countingClient) FloatingIPs(ctx context.Context) ([]hetzner.FloatingIP,
 
 func (c *countingClient) Assign(ctx context.Context, floatingIPID, serverID int64) error {
 	c.calls.Add(1)
+	c.assigns.Add(1)
 	return c.Client.Assign(ctx, floatingIPID, serverID)
 }
 
@@ -88,12 +93,12 @@ func newCluster(t *testing.T) *cluster {
 	gvr := coordinationv1.SchemeGroupVersion.WithResource("leases")
 	c.kube.PrependReactor("update", "leases", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		lease := action.(k8stesting.UpdateAction).GetObject().(*coordinationv1.Lease).DeepCopy()
-		c.mu.Lock()
-		defer c.mu.Unlock()
 		holder := ""
 		if lease.Spec.HolderIdentity != nil {
 			holder = *lease.Spec.HolderIdentity
 		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		for name := range c.partitioned {
 			if strings.HasPrefix(holder, name+"_") {
 				return true, nil, errors.New("simulated network partition")
@@ -124,6 +129,56 @@ func (c *cluster) partition(nodeName string, on bool) {
 	} else {
 		delete(c.partitioned, nodeName)
 	}
+}
+
+// hangingKube is a Kubernetes client whose lease updates block while hung is set. To the leader election this
+// looks like a process that is frozen: it does not get to notice that time passes. (A reactor of the fake
+// clientset cannot do this, the clientset is locked while a reactor runs.)
+type hangingKube struct {
+	kubernetes.Interface
+	mu   sync.Mutex
+	hung chan struct{}
+}
+
+func (h *hangingKube) hang() (release func()) {
+	ch := make(chan struct{})
+	h.mu.Lock()
+	h.hung = ch
+	h.mu.Unlock()
+	return sync.OnceFunc(func() {
+		h.mu.Lock()
+		h.hung = nil
+		h.mu.Unlock()
+		close(ch)
+	})
+}
+
+func (h *hangingKube) CoordinationV1() typedcoordinationv1.CoordinationV1Interface {
+	return hangingCoordination{h.Interface.CoordinationV1(), h}
+}
+
+type hangingCoordination struct {
+	typedcoordinationv1.CoordinationV1Interface
+	h *hangingKube
+}
+
+func (c hangingCoordination) Leases(namespace string) typedcoordinationv1.LeaseInterface {
+	return hangingLeases{c.CoordinationV1Interface.Leases(namespace), c.h}
+}
+
+type hangingLeases struct {
+	typedcoordinationv1.LeaseInterface
+	h *hangingKube
+}
+
+func (l hangingLeases) Update(ctx context.Context, lease *coordinationv1.Lease, opts metav1.UpdateOptions) (*coordinationv1.Lease, error) {
+	l.h.mu.Lock()
+	hung := l.h.hung
+	l.h.mu.Unlock()
+	if hung != nil {
+		<-hung
+	}
+	return l.LeaseInterface.Update(ctx, lease, opts)
 }
 
 func (c *cluster) cordon(nodeName string, on bool) {
@@ -457,4 +512,94 @@ func TestAssignmentErrorsAreRetriedWhileLeading(t *testing.T) {
 	}
 	c.hetzner.SetAssignErr(nil)
 	eventually(t, "IPs on node-1", func() bool { return c.ipsOn(101) })
+}
+
+func TestStaleLeaderDoesNotTakeTheIPsBack(t *testing.T) {
+	// The leader election of node-1 is stuck, as after a freeze of the process: it has not noticed yet that it
+	// lost the lease, and the context of its assigner is still alive. Its reconcile runs every 50 ms and sees
+	// the IPs on node-2. It must not move them back.
+	c := newCluster(t)
+	kube := &hangingKube{Interface: c.kube}
+	a := c.start("node-1", 101, func(cfg *Config) { cfg.LeaseKube = kube })
+	eventually(t, "IPs on node-1", func() bool { return c.ipsOn(101) })
+	b := c.start("node-2", 102)
+	eventually(t, "node-2 ready", b.agent.Ready)
+
+	release := kube.hang()
+	defer release()
+	eventually(t, "IPs on node-2", func() bool { return c.ipsOn(102) && b.agent.IsLeader() })
+	before := a.client.assigns.Load()
+	if !a.agent.IsLeader() {
+		t.Fatal("the test is pointless: node-1 has already noticed that it lost the lease")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := a.client.assigns.Load(); got != before {
+		t.Fatalf("the stale leader sent %d assign calls", got-before)
+	}
+	if !c.ipsOn(102) {
+		t.Fatal("the stale leader took the IPs back")
+	}
+
+	release()
+	eventually(t, "node-1 stops leading", func() bool { return !a.agent.IsLeader() })
+	never(t, "old leader takes the IPs back", 500*time.Millisecond, func() bool { return !c.ipsOn(102) })
+	for i, assignment := range c.hetzner.History() {
+		if i >= 2 && assignment.ServerID != 102 {
+			t.Fatalf("assignment %d went to server %d: %+v", i, assignment.ServerID, c.hetzner.History())
+		}
+	}
+}
+
+func TestTrackedLockKnowsTheAgeOfTheLastRenewal(t *testing.T) {
+	c := newCluster(t)
+	now := time.Now()
+	lock := newTrackedLock(&resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Namespace: namespace, Name: leaseName},
+		Client:     c.kube.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{Identity: "node-1_x"},
+	})
+	lock.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	if err := lock.fresh(time.Second); err == nil {
+		t.Fatal("fresh before the lease was ever written")
+	}
+	if err := lock.Create(ctx, resourcelock.LeaderElectionRecord{HolderIdentity: "node-1_x", LeaseDurationSeconds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(900 * time.Millisecond)
+	if err := lock.fresh(time.Second); err != nil {
+		t.Fatalf("not fresh 900ms after the write: %v", err)
+	}
+	now = now.Add(100 * time.Millisecond)
+	if err := lock.fresh(time.Second); err == nil {
+		t.Fatal("still fresh although the limit has passed")
+	}
+
+	// A failed renewal does not count, a successful one does.
+	c.partition("node-1", true)
+	if _, _, err := lock.Get(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Update(ctx, resourcelock.LeaderElectionRecord{HolderIdentity: "node-1_x", LeaseDurationSeconds: 1}); err == nil {
+		t.Fatal("the update went through the partition")
+	}
+	if err := lock.fresh(time.Second); err == nil {
+		t.Fatal("fresh after a failed renewal")
+	}
+	c.partition("node-1", false)
+	if err := lock.Update(ctx, resourcelock.LeaderElectionRecord{HolderIdentity: "node-1_x", LeaseDurationSeconds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.fresh(time.Second); err != nil {
+		t.Fatalf("not fresh after a renewal: %v", err)
+	}
+
+	// Releasing the lease ends it.
+	if err := lock.Update(ctx, resourcelock.LeaderElectionRecord{LeaseDurationSeconds: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.fresh(time.Second); err == nil {
+		t.Fatal("fresh after the release")
+	}
 }

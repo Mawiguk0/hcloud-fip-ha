@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -219,5 +220,79 @@ func TestMissingNamedIPsAreReportedOnce(t *testing.T) {
 	}
 	if got := rec.count("FloatingIPNotFound"); got != 1 {
 		t.Fatalf("expected one FloatingIPNotFound event, got %d", got)
+	}
+}
+
+func TestNothingIsAssignedWhileTheLeadershipIsUnconfirmed(t *testing.T) {
+	// A leader that was frozen wakes up with an overdue reconcile, while another node holds the lease and the
+	// IPs. The context is still alive at that moment, so only the guard keeps it from taking the IPs back.
+	fake := twoIPs()
+	fake.SetAssignment(2, 101)
+	a, rec, _ := newAssigner(fake, 102)
+	var allowed atomic.Bool
+	var asked atomic.Int64
+	a.cfg.Guard = func(context.Context) error {
+		asked.Add(1)
+		if !allowed.Load() {
+			return errors.New("the lease was last renewed long ago")
+		}
+		return nil
+	}
+
+	if _, err := a.Ensure(context.Background()); !errors.Is(err, ErrLeadershipUnconfirmed) {
+		t.Fatalf("expected ErrLeadershipUnconfirmed, got %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		a.Run(ctx)
+		close(done)
+	}()
+	waitFor(t, "several attempts", func() bool { return asked.Load() >= 5 })
+	if _, assigns := fake.Calls(); assigns != 0 {
+		t.Fatalf("%d assign calls although the leadership was not confirmed", assigns)
+	}
+	if got := rec.count("LeadershipUnconfirmed"); got != 1 {
+		t.Fatalf("expected one LeadershipUnconfirmed event, got %d", got)
+	}
+
+	allowed.Store(true)
+	waitFor(t, "takeover", func() bool { return fake.ServerOf(1) == 102 && fake.ServerOf(2) == 102 })
+	cancel()
+	<-done
+}
+
+func TestTheGuardIsNotAskedWhenNothingHasToMove(t *testing.T) {
+	fake := twoIPs()
+	fake.SetAssignment(2, 101)
+	a, _, _ := newAssigner(fake, 101)
+	a.cfg.Guard = func(context.Context) error {
+		t.Error("the guard was asked although nothing has to move")
+		return nil
+	}
+	if _, err := a.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterruptedAssignmentsAreReported(t *testing.T) {
+	// The leadership ends while Hetzner works on the assignment. The request was sent, so it must not go
+	// unnoticed.
+	fake := twoIPs()
+	fake.SetAssignDelay(time.Minute)
+	a, rec, _ := newAssigner(fake, 102)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		a.Run(ctx)
+		close(done)
+	}()
+	waitFor(t, "assign calls", func() bool { _, assigns := fake.Calls(); return assigns == 2 })
+	cancel()
+	<-done
+	if got := rec.count("AssignmentInterrupted"); got != 1 {
+		t.Fatalf("expected one AssignmentInterrupted event, got %d (%v)", got, rec.reasons)
 	}
 }

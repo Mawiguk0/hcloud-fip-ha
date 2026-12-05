@@ -22,13 +22,14 @@ spec:
             summary: The Floating IPs moved to another node within the last 15 minutes.
             description: Check why the previous holder gave them up (node failure, drain, unhealthy ingress).
         - alert: FloatingIPNoLeader
-          expr: sum(hcloud_fip_ha_leader{job={{ $job | quote }}}) == 0
+          # "or vector(0)": the alert also has to fire when no agent is scraped at all.
+          expr: (sum(hcloud_fip_ha_leader{job={{ $job | quote }}}) or vector(0)) == 0
           for: 1m
           labels:
             severity: critical
           annotations:
             summary: No node is responsible for the Floating IPs.
-            description: No agent holds the lease, so nothing would react to a failure. Are all candidates unhealthy or cordoned?
+            description: No agent holds the lease, so nothing would react to a failure. Are all candidates unhealthy or cordoned, or does the node selector match no node?
         - alert: FloatingIPNotAssigned
           expr: max(hcloud_fip_ha_floating_ips_misassigned{job={{ $job | quote }}}) > 0
           for: 2m
@@ -38,7 +39,7 @@ spec:
             summary: The leader cannot assign all Floating IPs to its server.
             description: See the logs of the leader and the Events of the Lease. Typical causes are an invalid token or an outage of the Hetzner Cloud API.
         - alert: FloatingIPNoStandby
-          expr: sum(hcloud_fip_ha_eligible{job={{ $job | quote }}}) < 2
+          expr: (sum(hcloud_fip_ha_eligible{job={{ $job | quote }}}) or vector(0)) < 2
           for: 15m
           labels:
             severity: warning
