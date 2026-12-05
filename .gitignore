@@ -1,0 +1,19 @@
+# Build output
+/bin/
+/dist/
+/hcloud-fip-ha
+*.test
+*.out
+coverage.*
+
+# Local, private files: never commit
+CLAUDE.local.md
+.claude/settings.local.json
+.env
+*.token
+kubeconfig*
+
+# Editors
+.idea/
+.vscode/
+*.swp

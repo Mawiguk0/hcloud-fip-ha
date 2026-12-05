@@ -1,0 +1,83 @@
+# hcloud-fip-ha
+
+High availability for [Hetzner Cloud Floating IPs](https://docs.hetzner.com/cloud/floating-ips/overview) in
+Kubernetes. `hcloud-fip-ha` keeps a group of Floating IPs on a healthy node and moves them to another node within
+seconds when that node fails, and without noticeable downtime when the node is taken down on purpose.
+
+> **Status: design phase.** Nothing here is usable yet. The requirements and the planned design are in
+> [docs/requirements.md](docs/requirements.md) and [docs/design.md](docs/design.md). Feedback is welcome in the
+> issues.
+
+## Why
+
+A common setup for small self-hosted clusters on Hetzner Cloud:
+
+- the ingress controller (Traefik, ingress-nginx, HAProxy, ...) runs in `hostNetwork` on a few "edge" nodes,
+- DNS points to a Floating IP, which is assigned to one of these nodes.
+
+This works until that node fails. The Floating IP then stays on a dead server, and every public service is down until
+someone reassigns it by hand. Paying for several nodes does not help if the entry point is a single one.
+
+`hcloud-fip-ha` closes that gap:
+
+- **Any eligible node can carry the IPs.** One node holds them at a time (active/passive). Every other eligible node
+  is a standby.
+- **Fast failover.** Target: under 10 seconds after a node fails hard.
+- **Planned handover without downtime.** On drain, cordon, reboot or a rollout, the IPs move first and the old node
+  stops serving afterwards.
+- **No flapping.** The IPs do not move back automatically, and a node has to be healthy for a while before it may
+  take them again.
+- **Nothing changes for clients.** Same IPs, same DNS, real client IPs, any TCP or UDP protocol.
+
+## How it works (planned)
+
+`hcloud-fip-ha` runs as a DaemonSet on the eligible nodes:
+
+1. Each agent checks the health of its own node, e.g. that the local ingress is ready.
+2. The healthy agents compete for a Kubernetes `Lease`. The holder of the lease is the leader.
+3. The leader assigns all Floating IPs of the group to its own server through the Hetzner Cloud API, and checks the
+   assignment periodically.
+4. If the leader becomes unhealthy, is cordoned or is shut down, it releases the lease, and another healthy node takes
+   over right away. If the leader dies, its lease expires after a few seconds.
+
+Details: [docs/design.md](docs/design.md).
+
+## Alternatives
+
+| Approach | Good | Limits |
+|---|---|---|
+| Hetzner Load Balancer | managed, active/active, health checks | extra cost per month; few services on small types (5 on the smallest); new IP addresses; client IPs only via PROXY protocol; TCP/HTTP only, no UDP |
+| keepalived + Floating IP ([Hetzner tutorial](https://community.hetzner.com/tutorials/configure-cloud-ha-keepalived)) | proven, no Kubernetes needed | runs on the hosts, outside the cluster; separate configuration and secrets per host; does not know about the ingress or about cordoned nodes |
+| Existing Kubernetes Floating IP controllers, e.g. [hcloud-ip-floater](https://github.com/costela/hcloud-ip-floater), [hcloud-fip-controller](https://github.com/cbeneke/hcloud-fip-controller) | in-cluster | at the time of writing not actively maintained, or built around Services of type `LoadBalancer` instead of a `hostNetwork` ingress |
+| DNS with several A/AAAA records | free | clients cache, switching is unreliable |
+
+## Planned features
+
+- Any number of Floating IPs (IPv4 and IPv6) as one group.
+- Leader election with a Kubernetes `Lease`; works without the Hetzner Cloud Controller Manager.
+- Health gate per node (HTTP or TCP check, e.g. against the ingress) with hysteresis.
+- Graceful handover on SIGTERM, drain and cordon.
+- Periodic reconcile: corrects manual or accidental reassignments.
+- Uses the Hetzner API sparingly: a few requests per minute in steady state.
+- Prometheus metrics, Kubernetes Events, structured logs.
+- Hardened, minimal pod: non-root, read-only root filesystem, no capabilities, no `hostNetwork`.
+- Container image for amd64 and arm64, Helm chart.
+
+## Roadmap
+
+1. Requirements and design (this commit)
+2. Core agent: lease, health gate, assignment, reconcile, graceful handover
+3. Container image, Helm chart, documentation for installation and operation
+4. Measured failover times on real Hetzner Cloud servers, published in the docs
+5. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
+   network interface
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: see [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache License 2.0](LICENSE)
+
+This project is not affiliated with or endorsed by Hetzner Online GmbH.
