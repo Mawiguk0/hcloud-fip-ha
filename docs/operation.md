@@ -1,7 +1,8 @@
 # Operation
 
-> `hcloud-fip-ha` is alpha software and still being tested. The times below come from the design and from tests
-> against a mock of the Hetzner API, not from measurements on real servers.
+> `hcloud-fip-ha` is alpha software and still being tested. The times in the tables come from the design and from
+> tests against a mock of the Hetzner API. What was measured on real servers so far is under
+> [Measured on real servers](#measured-on-real-servers).
 
 ## What is going on?
 
@@ -25,8 +26,11 @@ Events are attached to the Lease:
 | `LeaderElection` | Normal | An agent became leader or stopped leading |
 | `FloatingIPsAssigned` | Normal | A new leader took over Floating IPs: a failover or a planned handover |
 | `LeaseReleased` | Warning | The leader gave up the lease, with the reason (health checks fail, node cordoned) |
+| `HandingOver` | Normal | The leader shuts down (rollout, drain, pod deleted) and gives up the lease |
 | `DriftCorrected` | Warning | Somebody else had moved an IP; the leader moved it back |
 | `AssignmentFailed` | Warning | The leader could not assign the IPs; it keeps retrying |
+| `LeadershipUnconfirmed` | Warning | A leader would have moved IPs, but could not confirm that it still holds the lease, and left them alone. Typical after a freeze of the process or the VM |
+| `AssignmentInterrupted` | Warning | The leadership ended while assign requests were in flight. Hetzner may still carry them out; the new leader corrects that at its next reconcile |
 | `NoFloatingIPs` | Warning | The selector matches no Floating IP |
 | `FloatingIPNotFound` | Warning | A Floating IP configured by name or ID does not exist |
 | `HandoverTimeout` | Warning | The leader shut down and nobody took over in time |
@@ -41,6 +45,7 @@ Events are attached to the Lease:
   candidates you do not want for a moment.
 - **Pause `hcloud-fip-ha`:** uninstall the release or point its `nodeSelector` at a label no node has. The IPs stay
   where they are, and you can move them with `hcloud floating-ip assign`.
+- **Restart the ingress on the holder:** see [below](#restarting-the-ingress-on-the-holder).
 - **Roll out a new version of the agent:** the DaemonSet replaces one agent at a time. When it is the leader's turn,
   it hands over like on any other shutdown, so a rollout causes one planned handover (sometimes two).
 
@@ -52,17 +57,66 @@ Events are attached to the Lease:
 | Ingress on the holder stops answering | The health check fails 3 times (3 s), the holder releases the lease, another candidate takes over right away | about 3 to 4 s + Hetzner reroute |
 | Holder is drained, cordoned, or its agent is stopped | Lease released at once, another candidate takes over | about 1 to 2 s + Hetzner reroute |
 | Holder cannot reach the Kubernetes API, but is otherwise fine | It cannot renew and stops acting after the renew deadline (4 s); another candidate takes over after the lease duration | as for a dead node |
+| Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
 | Kubernetes API down for everybody | No leader election, so no failover. Nobody assigns anything; the IPs stay where they are | none, as long as the holder keeps serving |
 | Hetzner Cloud API down or token invalid | A new leader cannot assign the IPs. It retries with backoff (0.25 s up to 10 s) and reports `AssignmentFailed` | until the API works again, if a failover was needed |
 | All candidates unhealthy or cordoned | Nobody holds the lease. The IPs stay on the last holder | depends on why they are unhealthy |
 | Somebody reassigns an IP by hand | The leader moves it back at the next reconcile (within 30 s) and reports `DriftCorrected` | up to the reconcile interval |
 | Holder's public network is broken, cluster network works | **Not detected.** The local health check and the lease are both fine | until someone intervenes: cordon the node |
 
-The time Hetzner needs to reroute a Floating IP after the assignment is not documented by Hetzner and not measured
-yet for this project. The `hcloud_fip_ha_assignment_duration_seconds` histogram shows how long the API action takes
-in your project.
+"Hetzner reroute" is the time between the assign request and the traffic arriving at the new server. Hetzner does
+not document it; see the measurements below. The `hcloud_fip_ha_assignment_duration_seconds` histogram shows how long
+the API action takes in your project.
 
 Connections that are open to the old holder break on any failover. Clients have to reconnect.
+
+### Measured on real servers
+
+First measurements, 2026-12-05, version `0.1.0-alpha.1` with the default settings: one cluster, two candidates in one
+Hetzner location, one IPv4 and one IPv6 Floating IP. Probes from outside Hetzner Cloud: one HTTPS request per address
+family every 0.3 s with a timeout of 1 s, so a single failed probe shows up as a gap of about 1.6 s. This is one
+run per scenario, not a statistic.
+
+| Scenario | New leader after | Hetzner action finished (after the new leader started) | Gap seen from outside |
+|---|---|---|---|
+| `kubectl cordon` of the holder | 1.5 s | 6.0 s | IPv4 1.6 s, IPv6 1.6 s |
+| Agent pod of the holder deleted (SIGTERM) | 0.3 s | 4.1 s | IPv4 1.6 s, IPv6 none |
+| Agent of the holder frozen (`SIGSTOP`), ingress still running | 7.1 s | 5.5 s | IPv4 1.6 s, IPv6 3.3 s |
+| Ingress pod on the holder deleted | 2.7 s (2.5 s detection) | 4.4 s | IPv4 10.0 s, IPv6 6.2 s |
+
+What this says:
+
+- Hetzner needs 4 to 6 seconds to carry out an assignment. That is the largest part of every failover, and nothing
+  in this tool can shorten it.
+- Planned handovers cost about one failed request, not those 4 to 6 seconds: the IPs are configured on every
+  candidate, so the old holder keeps serving until Hetzner sends the traffic elsewhere.
+- "Action finished" is not "traffic switched". The traffic arrived at the new server between a moment before the
+  action finished and about 3 seconds after it. IPv4 and IPv6 of one group switch up to a few seconds apart, although
+  they are assigned in parallel.
+- When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
+  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s. That is above the target of 10
+  seconds (G-2). `leaseDuration: 4s` brings it closer, see [Tuning the failover time](#tuning-the-failover-time).
+- A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
+  poll half as often. The rate limit was never a concern.
+
+Not measured yet: powering off the holder, an outage of the Hetzner API, an invalid token, more than two candidates.
+
+### Restarting the ingress on the holder
+
+A restart of the ingress on the holder (new version, changed configuration) looks like a failure to the agent if the
+ingress is away for longer than the health check tolerates (3 s by default): the IPs move, and nothing answers on the
+old holder until Hetzner has rerouted. The measurement above shows the result, about 10 seconds.
+
+Two ways around it:
+
+- **Cordon the holder first**, restart the ingress there once the IPs have moved, uncordon. For a rolling update of
+  an ingress DaemonSet that means: holder last, after a cordon.
+- **Let the ingress keep serving while it reports "not ready".** The agent then moves the IPs while the old ingress
+  still answers, as in a planned handover. With Traefik:
+  `--entryPoints.<name>.transport.lifeCycle.requestAcceptGraceTimeout=10s` on the serving entrypoints keeps them
+  accepting requests for 10 seconds after SIGTERM, while `/ping` already answers 503. ingress-nginx has
+  `--shutdown-grace-period` for the same purpose. The pod needs a `terminationGracePeriodSeconds` that is longer.
+  This follows from the documentation of the ingress controllers and has not been measured with `hcloud-fip-ha` yet.
 
 ### No flapping
 
@@ -74,6 +128,11 @@ Connections that are open to the old holder break on any failover. Clients have 
 
 `/metrics` on port 8080 of every agent. The chart creates a headless Service for it, and optionally a
 `ServiceMonitor` (`metrics.serviceMonitor.enabled`) and example alerts (`metrics.prometheusRule.enabled`).
+
+With the VictoriaMetrics operator: it converts `ServiceMonitor` and `PrometheusRule` objects if the Prometheus
+Operator CRDs are installed in the cluster. Without those CRDs, leave both switched off and write a `VMServiceScrape`
+for the Service `<release>-metrics` and a `VMRule` with the rules from
+[`prometheusrule.yaml`](../charts/hcloud-fip-ha/templates/prometheusrule.yaml).
 
 | Metric | Type | Meaning |
 |---|---|---|
@@ -100,11 +159,11 @@ Useful queries:
 # The node that holds the Floating IPs (with the ServiceMonitor of the chart, which adds the node label).
 hcloud_fip_ha_leader == 1
 
-# Nobody is responsible.
-sum(hcloud_fip_ha_leader) == 0
+# Nobody is responsible. "or vector(0)" makes this true as well when no agent is scraped at all.
+(sum(hcloud_fip_ha_leader) or vector(0)) == 0
 
 # Fewer than two nodes could carry the IPs: the next failure is not covered.
-sum(hcloud_fip_ha_eligible) < 2
+(sum(hcloud_fip_ha_eligible) or vector(0)) < 2
 
 # A failover or handover happened in the last 15 minutes.
 time() - max(hcloud_fip_ha_last_failover_timestamp_seconds) < 900

@@ -64,7 +64,8 @@ func New(opts Options) (*HCloud, error) {
 		hcloud.WithHTTPClient(&http.Client{Transport: t, Timeout: opts.RequestTimeout}),
 		// Retries are done by the caller, which knows whether a request is urgent (failover) or not (reconcile).
 		hcloud.WithRetryOpts(hcloud.RetryOpts{MaxRetries: 0}),
-		hcloud.WithPollOpts(hcloud.PollOpts{BackoffFunc: hcloud.ConstantBackoff(250 * time.Millisecond)}),
+		// An assignment takes Hetzner several seconds, so polling faster only costs requests.
+		hcloud.WithPollOpts(hcloud.PollOpts{BackoffFunc: hcloud.ConstantBackoff(500 * time.Millisecond)}),
 	}
 	if opts.Endpoint != "" {
 		clientOpts = append(clientOpts, hcloud.WithEndpoint(opts.Endpoint))

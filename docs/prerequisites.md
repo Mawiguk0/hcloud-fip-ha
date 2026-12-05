@@ -59,6 +59,7 @@ IPs and a node without a working ingress never takes them:
 | Ingress | `healthChecks` |
 |---|---|
 | Traefik with the `ping` entrypoint on port 9000 | `http://:9000/ping` |
+| Traefik as bundled with RKE2 (ping on the `traefik` entrypoint) | `http://:8080/ping` |
 | ingress-nginx | `http://:10254/healthz` |
 | HAProxy Ingress | `http://:10253/healthz` |
 | anything else | `tcp://:443` |
@@ -78,7 +79,8 @@ On a planned shutdown the IPs should move first and the ingress should stop afte
   (kured, system-upgrade-controller, Talos, ...) drain first.
 - **Shutdown without a drain** (e.g. `systemctl reboot`): enable
   [graceful node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/) in the kubelet.
-  The kubelet then stops regular pods first and critical pods last:
+  It is not on everywhere: RKE2, for one, ships with `shutdownGracePeriod: 0s`, and a `reboot` without a drain
+  then looks like a hard failure. With it, the kubelet stops regular pods first and critical pods last:
 
   ```yaml
   # KubeletConfiguration
@@ -88,11 +90,15 @@ On a planned shutdown the IPs should move first and the ingress should stop afte
 
   For the right order the ingress has to outlive the agent: give the ingress a critical priority class
   (`system-cluster-critical` or `system-node-critical`) and leave `hcloud-fip-ha` below that, or give the ingress a
-  `preStop` sleep of a few seconds. The agent releases the lease as soon as it gets SIGTERM, and waits until the IPs
-  have moved (`handoverTimeout`, default 10 s) before it exits.
+  `preStop` sleep of a few seconds. The agent releases the lease as soon as it gets SIGTERM, and waits until the
+  Hetzner API shows the IPs on another server (`handoverTimeout`, default 10 s) before it exits. Hetzner may still
+  need a moment after that until the traffic arrives there, so the ingress should keep running a little longer.
 
 Without either of the two, a shutdown is noticed through the failing health check or the expiring lease, which costs
 a few seconds of downtime, like a hard failure.
+
+The same goes for a restart of the ingress on the holder, see
+[operation.md](operation.md#restarting-the-ingress-on-the-holder).
 
 ## 5. A Hetzner Cloud API token
 

@@ -46,6 +46,8 @@ mock() { kubectl get --raw "/api/v1/namespaces/$NS/services/mockhcloud:8080/prox
 # The servers the Floating IPs are assigned to, e.g. "101 101". "0" stands for unassigned.
 assigned() { mock _state | jq -r '[.floating_ips[] | (.server // 0)] | join(" ")'; }
 requests() { mock _state | jq -r .requests; }
+# assigns_to NODE: how many assignments to the server of the node Hetzner has carried out so far.
+assigns_to() { mock _state | jq --argjson s "$(server_of "$1")" '[.history[] | select(.server == $s)] | length'; }
 holder() { kubectl -n "$NS" get lease hcloud-fip-ha -o jsonpath='{.spec.holderIdentity}' 2>/dev/null | cut -d_ -f1; }
 server_of() { echo "${SERVER_ID[$1]}"; }
 pod_on() { kubectl -n "$NS" get pods -l app.kubernetes.io/name=hcloud-fip-ha --field-selector "spec.nodeName=$1" -o name; }
@@ -239,13 +241,21 @@ LEADER=$(holder)
 expect_stable 8 "$LEADER"
 
 log "Test: hard failure of the leader node (G-2): the node is frozen, nothing is released"
+ASSIGNS_BEFORE=$(assigns_to "$LEADER")
 FAILOVER_START=$(now_ms) && docker pause "$LEADER" >/dev/null
 expect_failover "$LEADER" 12
 unset FAILOVER_START
 NEW_LEADER=$(holder)
+
+log "Test: the frozen leader wakes up and does not take the Floating IPs back (FR-1)"
+# Frozen for longer than the reconcile interval (30 s): the reconcile of the old leader is overdue the moment it
+# wakes up, and it sees the IPs on another server before its leader election has noticed that the lease is gone.
+sleep 32
 docker unpause "$LEADER" >/dev/null
 echo "    $LEADER is back"
 expect_stable 15 "$NEW_LEADER"
+ASSIGNS_AFTER=$(assigns_to "$LEADER")
+[ "$ASSIGNS_AFTER" = "$ASSIGNS_BEFORE" ] || fail "the old leader $LEADER assigned Floating IPs to itself after it woke up ($ASSIGNS_BEFORE -> $ASSIGNS_AFTER assignments)"
 
 log "Test: a rollout of the agents keeps the Floating IPs assigned (G-3)"
 kubectl -n "$NS" rollout restart daemonset/hcloud-fip-ha >/dev/null
