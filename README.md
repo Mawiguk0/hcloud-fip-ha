@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-on-dark.svg">
+    <img src="docs/assets/logo-on-light.svg" alt="hcloud-fip-ha" height="72">
+  </picture>
+</p>
+
 # hcloud-fip-ha
 
 High availability for [Hetzner Cloud Floating IPs](https://docs.hetzner.com/cloud/floating-ips/overview) in
