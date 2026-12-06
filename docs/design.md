@@ -136,7 +136,7 @@ The full list is in [installation.md](installation.md#configuration-reference).
 
 ```text
 cmd/hcloud-fip-ha/       main package
-internal/                agent, assigner, config, health, hetzner (client, fake, mock), metrics, node
+internal/                agent, assigner, config, health, hetzner (client, fake, mock), kubeclient, metrics, node
 charts/hcloud-fip-ha/    Helm chart
 docs/                    requirements, design, prerequisites, installation, operation
 test/e2e/                kind-based tests with the Hetzner API mock
@@ -166,6 +166,11 @@ test/e2e/                kind-based tests with the Hetzner API mock
   rounded to zero and the lease would count as expired at once, so the configuration rejects them.
 - **Two Kubernetes clients.** The one for the lease has a request timeout of half the renew deadline, so a hanging
   request cannot outlive the lease. The one for the Node watch has none, because a timeout would cut off the watch.
+- **The lease client closes its connections after a request without a response** (`internal/kubeclient`), as the
+  kubelet does for its heartbeat. client-go keeps one HTTP/2 connection to one API server behind the `kubernetes`
+  Service. If that API server is powered off, nothing closes the connection, a cancelled request leaves it open,
+  and every retry goes into it for 45 seconds. On the first real power-off test that made a failover take 52
+  seconds instead of 7.
 - **Identity with a random suffix.** The holder identity is `<node>_<suffix>`, so two agents that exist on one node
   for a moment during a rollout are told apart.
 - **Node to server mapping by annotation or label on the Node** (`hcloud-fip-ha/server-id`,
@@ -188,7 +193,11 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - Detecting a broken public path of the leader (see requirements, "Known limits").
 - Whether to offer optional management of the IP addresses on the node interface (needs `hostNetwork` and
   `NET_ADMIN`, so not in the default).
-- Measurements on real servers for a holder that is powered off, a Hetzner API outage and a third candidate.
+- Measuring a power-off of the holder again with the new lease client; a Hetzner API outage; a third candidate.
+- The client for the Node watch and the events still stays on a dead API server for up to 45 seconds. That delays
+  the reaction to a cordon and the events, not a failover. `HTTP2_READ_IDLE_TIMEOUT_SECONDS` and
+  `HTTP2_PING_TIMEOUT_SECONDS` (via `extraEnv`) shorten it for the whole process; untested.
+- The end-to-end test has no API server on the node it freezes, so it cannot see this class of problem.
 - G-2: with the defaults a dead holder costs 10 to 12 s. A shorter lease gets closer; Hetzner's 4 to 6 s stay.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
 - Leaving alpha: needs the measurements above and some weeks of real operation.

@@ -39,7 +39,9 @@ Events are attached to the Lease:
 
 - **Drain a node:** `kubectl drain` (or just `kubectl cordon`) moves the IPs to another candidate within one to two
   seconds, plus the time Hetzner needs to reroute. The IPs do not move back after `kubectl uncordon`.
-- **Move the IPs by hand:** cordon the current holder, wait for the lease to move, uncordon. Do not use
+- **Move the IPs by hand:** cordon the current holder, wait for the lease to move, uncordon. If a cordon has side
+  effects in your cluster (some operators move their workloads off an unschedulable node, CloudNativePG switches
+  over a database primary, for example), delete the agent pod of the holder instead: it hands over on SIGTERM. Do not use
   `hcloud floating-ip assign` for this: the leader corrects that as drift at its next reconcile.
 - **Choose the target:** not possible directly; the first healthy candidate that sees the free lease wins. Cordon the
   candidates you do not want for a moment.
@@ -58,6 +60,7 @@ Events are attached to the Lease:
 | Holder node dies (power, kernel, network) | Its lease is not renewed; after the lease duration (6 s) another healthy candidate takes the lease and the IPs | lease duration + up to one retry period + Hetzner reroute |
 | Ingress on the holder stops answering | The health check fails 3 times (3 s), the holder releases the lease, another candidate takes over right away | about 3 to 4 s + Hetzner reroute |
 | Holder is drained, cordoned, or its agent is stopped | Lease released at once, another candidate takes over | about 1 to 2 s + Hetzner reroute |
+| Holder dies and was a control-plane node | As above. An agent whose API connection ended at the dead API server opens a new one after the first failed request | as above, plus one or two retry periods |
 | Holder cannot reach the Kubernetes API, but is otherwise fine | It cannot renew and stops acting after the renew deadline (4 s); another candidate takes over after the lease duration | as for a dead node |
 | Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
 | Kubernetes API down for everybody | No leader election, so no failover. Nobody assigns anything; the IPs stay where they are | none, as long as the holder keeps serving |
@@ -112,7 +115,14 @@ In the second scenario the old holder woke up with an overdue reconcile, refused
 (`LeadershipUnconfirmed`) and stepped down 4 seconds later. With `0.1.0-alpha.1` it had taken the IPs back at this
 point.
 
-Not measured yet: powering off the holder, an outage of the Hetzner API, an invalid token, more than two candidates.
+**Powering off the holder** (`0.1.0-alpha.2`, the holder was also one of three control-plane nodes): the standby
+took the lease only after 52 seconds, and the IPs were unreachable for 56 to 58 seconds. The standby's connection
+to the Kubernetes API happened to end at the API server on the dead node, and it kept retrying on that connection
+until client-go's HTTP/2 health check closed it after 45 seconds. Since `0.1.0-alpha.4` the client for the lease
+drops its connections after a failed request and reaches another API server at the next attempt. The expected time
+is then the 7 s + 5 s from above; this has not been measured again yet.
+
+Not measured yet: an outage of the Hetzner API, an invalid token, more than two candidates.
 
 ### Restarting the ingress on the holder
 
