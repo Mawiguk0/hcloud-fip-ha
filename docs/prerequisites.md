@@ -34,6 +34,18 @@ Address=2001:db8:1234::1/64
 The name of the interface depends on the image and the server type (`eth0`, `enp1s0`, ...). See also the
 [Hetzner documentation](https://docs.hetzner.com/cloud/floating-ips/persistent-configuration/).
 
+**The Floating IP must not become the first address of the interface.** iptables `MASQUERADE`, which many CNI
+setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
+address of the outgoing interface as the source. A statically configured Floating IP can come up before the address
+from DHCP, typically after a reboot. Then every pod on that node sends with the Floating IP as source, the answers
+go to the node that holds the IP, and the pods on the node are cut off from the internet, the agent included ("could
+not map the node to a Hetzner server"). The first deployment ran into exactly this.
+
+- Check after a reboot: `ip -4 addr show eth0` has to list the primary address of the server first.
+- Ways out: configure the primary address statically as well, so the order is fixed; or put the Floating IPs on
+  `lo` or a dummy interface instead. Which one fits depends on the image and the CNI. Neither has been tried with
+  this project yet.
+
 `hcloud-fip-ha` does not manage these addresses. It runs without `hostNetwork` and without capabilities on purpose.
 
 ## 2. The ingress listens on the Floating IPs on every candidate
