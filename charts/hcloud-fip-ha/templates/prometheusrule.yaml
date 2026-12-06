@@ -31,7 +31,8 @@ spec:
             summary: No node is responsible for the Floating IPs.
             description: No agent holds the lease, so nothing would react to a failure. Are all candidates unhealthy or cordoned, or does the node selector match no node?
         - alert: FloatingIPNotAssigned
-          expr: max(hcloud_fip_ha_floating_ips_misassigned{job={{ $job | quote }}}) > 0
+          # Only the leader looks at the Floating IPs. Without a leader this is empty, and FloatingIPNoLeader fires.
+          expr: max(hcloud_fip_ha_floating_ips_misassigned{job={{ $job | quote }}} and on (instance) hcloud_fip_ha_leader{job={{ $job | quote }}} == 1) > 0
           for: 2m
           labels:
             severity: critical

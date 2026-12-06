@@ -376,10 +376,10 @@ func (a *Agent) compete(ctx context.Context) (wasLeader bool) {
 	wasLeader = <-asked
 	// Also when the lease was lost without our doing: wait for the assigner of this term.
 	stopAndWait()
-	// The callback that sets the flag may have run after the one that clears it.
-	if a.leader.Swap(false) {
-		a.cfg.Metrics.SetLeader(false)
-	}
+	// The callback that sets the flag may have run after the one that clears it. The metrics are reset in any
+	// case, and only now: the last reconcile of the assigner may have written them after OnStoppedLeading.
+	a.leader.Store(false)
+	a.cfg.Metrics.SetLeader(false)
 	return wasLeader
 }
 

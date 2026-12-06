@@ -47,7 +47,9 @@ Events are attached to the Lease:
   where they are, and you can move them with `hcloud floating-ip assign`.
 - **Restart the ingress on the holder:** see [below](#restarting-the-ingress-on-the-holder).
 - **Roll out a new version of the agent:** the DaemonSet replaces one agent at a time. When it is the leader's turn,
-  it hands over like on any other shutdown, so a rollout causes one planned handover (sometimes two).
+  it hands over like on any other shutdown. A rollout therefore moves the IPs once or twice, each time like a planned
+  handover: twice if the DaemonSet happens to replace the leader first and then the node that just took over. The
+  order cannot be chosen.
 
 ## Failure modes
 
@@ -99,6 +101,17 @@ What this says:
 - A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
   poll half as often. The rate limit was never a concern.
 
+A second run with `0.1.0-alpha.2` on the same cluster:
+
+| Scenario | New leader after | Hetzner action | Gap seen from outside |
+|---|---|---|---|
+| Rollout of the agents, holder replaced first: two moves, 11 s apart | 1 s, then at once | 6 s each | first move IPv4 2.6 s, IPv6 2.1 s; second move IPv4 none, IPv6 0.6 s |
+| Agent of the holder frozen (`SIGSTOP`) for 18 s, then resumed | 7.6 s | 6.3 s | IPv4 2.9 s, IPv6 1.2 s |
+
+In the second scenario the old holder woke up with an overdue reconcile, refused to move anything
+(`LeadershipUnconfirmed`) and stepped down 4 seconds later. With `0.1.0-alpha.1` it had taken the IPs back at this
+point.
+
 Not measured yet: powering off the holder, an outage of the Hetzner API, an invalid token, more than two candidates.
 
 ### Restarting the ingress on the holder
@@ -142,8 +155,8 @@ for the Service `<release>-metrics` and a `VMRule` with the rules from
 | `hcloud_fip_ha_node_cordoned` | gauge | 1 if the node is cordoned |
 | `hcloud_fip_ha_eligible` | gauge | 1 if the agent competes for the lease |
 | `hcloud_fip_ha_health_checks_total{check,result}` | counter | Single health check results (`pass`, `fail`) |
-| `hcloud_fip_ha_floating_ips` | gauge | Floating IPs in the group, as seen by the leader |
-| `hcloud_fip_ha_floating_ips_misassigned` | gauge | Floating IPs the leader could not assign in its last reconcile |
+| `hcloud_fip_ha_floating_ips` | gauge | Floating IPs in the group, as seen by the leader. 0 on standbys |
+| `hcloud_fip_ha_floating_ips_misassigned` | gauge | Floating IPs the leader could not assign in its last reconcile. 0 on standbys |
 | `hcloud_fip_ha_assignments_total{result}` | counter | Assignments (`success`, `error`) |
 | `hcloud_fip_ha_assignment_duration_seconds` | histogram | Time until Hetzner reports an assignment as finished |
 | `hcloud_fip_ha_reconciles_total{result}` | counter | Reconcile runs of the leader |

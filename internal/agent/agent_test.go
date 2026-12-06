@@ -223,6 +223,7 @@ func (c *cluster) eventReasons() map[string]int {
 // member is one agent with its node and server.
 type member struct {
 	agent    *Agent
+	metrics  *metrics.Metrics
 	check    *switchCheck
 	client   *countingClient
 	serverID int64
@@ -270,6 +271,7 @@ func (c *cluster) start(nodeName string, serverID int64, opts ...memberOption) *
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	m.metrics = cfg.Metrics
 	m.agent, err = New(cfg)
 	if err != nil {
 		c.t.Fatal(err)
@@ -287,6 +289,22 @@ func (c *cluster) start(nodeName string, serverID int64, opts ...memberOption) *
 		<-m.done
 	})
 	return m
+}
+
+// gauge returns the value of a gauge without labels.
+func gauge(t *testing.T, m *metrics.Metrics, name string) float64 {
+	t.Helper()
+	families, err := m.Registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == name {
+			return family.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	t.Fatalf("metric %s not found", name)
+	return 0
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {
@@ -540,8 +558,15 @@ func TestStaleLeaderDoesNotTakeTheIPsBack(t *testing.T) {
 		t.Fatal("the stale leader took the IPs back")
 	}
 
+	// While it is stuck, the old leader reports the IPs it would have to move.
+	misassigned := func() float64 { return gauge(t, a.metrics, "hcloud_fip_ha_floating_ips_misassigned") }
+	eventually(t, "misassigned IPs in the metrics of node-1", func() bool { return misassigned() == 2 })
+
 	release()
 	eventually(t, "node-1 stops leading", func() bool { return !a.agent.IsLeader() })
+	// As a standby it knows nothing about the IPs, and must not keep an alert firing with the last value.
+	eventually(t, "metrics of node-1 are reset", func() bool { return misassigned() == 0 })
+	never(t, "stale metrics come back", 200*time.Millisecond, func() bool { return misassigned() != 0 })
 	never(t, "old leader takes the IPs back", 500*time.Millisecond, func() bool { return !c.ipsOn(102) })
 	for i, assignment := range c.hetzner.History() {
 		if i >= 2 && assignment.ServerID != 102 {
