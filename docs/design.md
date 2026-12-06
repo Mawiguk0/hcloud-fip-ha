@@ -178,6 +178,8 @@ test/e2e/                kind-based tests with the Hetzner API mock
   [above](#the-fence-in-front-of-every-assignment). The draft relied on the context of the leader election alone.
 - **`compete` waits for the assigner on every way out**, also when the lease is lost without our doing. client-go
   does not wait for the callback it starts, and two assigners must not overlap.
+- **The gauges about the Floating IPs are reset at the end of a term.** Only the leader looks at the IPs. A value
+  left over from its last reconcile stayed on the standby for good and kept the "not assigned" alert pending.
 - **golangci-lint is built from source in `make lint`.** Released binaries refuse to lint code that targets a newer
   Go version than the one they were built with.
 

@@ -58,6 +58,14 @@ func TestMetrics(t *testing.T) {
 		t.Error("timestamps not set")
 	}
 
+	// The end of a term clears what only a leader knows.
+	m.SetLeader(true)
+	m.Reconcile(2, 2, errors.New("failed"))
+	m.SetLeader(false)
+	if got := testutil.ToFloat64(m.misassigned) + testutil.ToFloat64(m.floatingIPs); got != 0 {
+		t.Errorf("gauges of the leader are not reset at the end of the term: %v", got)
+	}
+
 	// Every metric can be gathered, and the names follow the Prometheus conventions.
 	problems, err := testutil.GatherAndLint(m.Registry)
 	if err != nil {

@@ -96,7 +96,14 @@ func (a *Assigner) Run(ctx context.Context) {
 			wait = a.cfg.ReconcileInterval
 		case errors.Is(err, ErrLeadershipUnconfirmed):
 			// The leader election ends this loop soon, or the lease is renewed and the next attempt works.
-			a.reportError(&failing, "LeadershipUnconfirmed", err)
+			// This is the designed way out after a freeze, not a malfunction: one warning per series.
+			if !failing {
+				a.cfg.Logger.Warn("leaving the Floating IPs alone", "error", err)
+				a.cfg.Recorder.Event(EventWarning, "LeadershipUnconfirmed", err.Error())
+			} else {
+				a.cfg.Logger.Debug("leaving the Floating IPs alone", "error", err)
+			}
+			failing = true
 			wait = backoff
 			backoff = min(backoff*2, a.cfg.RetryMax)
 		case err != nil:

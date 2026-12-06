@@ -128,11 +128,18 @@ func boolValue(b bool) float64 {
 }
 
 // SetLeader records whether this agent is the leader.
+//
+// The gauges that describe what the leader sees are reset when the term ends. A standby does not look at the
+// Floating IPs, so the last values of its term would stay for good, and "misassigned" would keep an alert firing
+// although another node has long taken over.
 func (m *Metrics) SetLeader(leader bool) {
 	m.leader.Set(boolValue(leader))
 	if leader {
 		m.transitions.Inc()
+		return
 	}
+	m.floatingIPs.Set(0)
+	m.misassigned.Set(0)
 }
 
 // SetState records the inputs of the decision to compete for the lease.
