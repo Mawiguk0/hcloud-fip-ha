@@ -189,3 +189,20 @@ func TestNewRequiresAToken(t *testing.T) {
 		t.Fatal("expected an error for a missing token file")
 	}
 }
+
+func TestNewConnectionsGiveUpEarly(t *testing.T) {
+	// 192.0.2.0/24 is reserved for documentation and not routed: the connect gets no answer.
+	client, err := hetzner.New(hetzner.Options{Token: "test", Endpoint: "http://192.0.2.1:81/v1", RequestTimeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = client.FloatingIPs(context.Background())
+	if err == nil {
+		t.Fatal("expected an error from an address that does not answer")
+	}
+	// The connect timeout is 3 s, far below the request timeout of this client.
+	if took := time.Since(start); took > 6*time.Second {
+		t.Errorf("a connect without an answer took %s, it should give up after about 3s", took)
+	}
+}

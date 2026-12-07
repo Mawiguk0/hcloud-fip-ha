@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -49,7 +50,7 @@ func New(opts Options) (*HCloud, error) {
 		opts.RequestTimeout = 10 * time.Second
 	}
 	t := &transport{
-		base:      http.DefaultTransport,
+		base:      newBaseTransport(),
 		tokenFile: opts.TokenFile,
 		token:     strings.TrimSpace(opts.Token),
 		observer:  opts.Observer,
@@ -71,6 +72,18 @@ func New(opts Options) (*HCloud, error) {
 		clientOpts = append(clientOpts, hcloud.WithEndpoint(opts.Endpoint))
 	}
 	return &HCloud{client: hcloud.NewClient(clientOpts...), selection: opts.Selection, transport: t}, nil
+}
+
+// connectTimeout bounds the name lookup plus the TCP connect, and the TLS handshake, of a new connection. It is
+// much shorter than the request timeout on purpose: a new leader usually has no connection to the API yet, and a
+// lookup that hangs on a DNS server that died with the old holder must not use up the whole first request.
+const connectTimeout = 3 * time.Second
+
+func newBaseTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = connectTimeout
+	return t
 }
 
 // FloatingIPs implements Client. It costs one request per 50 Floating IPs.
