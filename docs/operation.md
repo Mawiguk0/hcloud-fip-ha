@@ -214,6 +214,11 @@ connection to the Hetzner API. One standby had its lease connection on the API s
   of the chart such a query costs about 1 second instead of 5.
 - The rollout to this version, with three candidates, moved the IPs twice, with gaps of 1.6 to 1.9 seconds.
 
+**The rollout to `0.1.0-beta.1`**, three candidates: all three agents passed the check of the address families
+and became eligible; there was no `MissingPublicAddress`. The DaemonSet replaced a standby, then the holder, then
+the node that had just taken over, so the IPs moved twice again: gaps of 1.6 seconds twice for IPv4 and 0.6
+seconds once for IPv6. The case the check is for, a server without a primary IPv6, was not part of this run.
+
 ### Restarting the ingress on the holder
 
 A restart of the ingress on the holder (new version, changed configuration) looks like a failure to the agent if the
@@ -263,7 +268,7 @@ for the Service `<release>-metrics` and a `VMRule` with the rules from
 | `hcloud_fip_ha_last_successful_reconcile_timestamp_seconds` | gauge | Last reconcile with all IPs in place. On the leader, its age is the signal for "cannot reach the Hetzner API" |
 | `hcloud_fip_ha_last_failover_timestamp_seconds` | gauge | Last time this agent took over IPs after becoming leader |
 | `hcloud_fip_ha_api_requests_total{code}` | counter | Hetzner API requests by HTTP status (`error`: no response) |
-| `hcloud_fip_ha_api_ratelimit_remaining` | gauge | Remaining API requests in the window, -1 if unknown |
+| `hcloud_fip_ha_api_ratelimit_remaining` | gauge | Remaining API requests in the window as of the agent's last request, -1 if unknown. Only the leader's value is current; a standby shows what was left when it started |
 | `hcloud_fip_ha_build_info{version}` | gauge | Always 1 |
 
 Useful queries:

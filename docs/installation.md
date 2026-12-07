@@ -129,6 +129,12 @@ The chart sets command line flags. Every flag can also be given as an environmen
 
 - The chart refuses to render while `healthChecks` is still set, instead of installing agents without a health
   check. Move the list to `health.checks` in the same change that raises the version.
+- **Chart version and values have to reach the cluster together.** An alpha chart rendered with the new values
+  knows nothing about `health.checks`: it installs agents without any health check, and it still passes the old
+  flag. That can happen for a moment where the two come from different places, for example an Argo CD
+  application with several sources or a Flux `valuesFrom`. Seen in the first rollout to this version: the beta
+  image refused the old flag and crashed, which stalled the rollout on that one pod until the right chart
+  arrived. If the image tag is pinned to an alpha version in the values, nothing stops such agents from running.
 - The chart value `rateLimitReserve` keeps its name. The flag only matters if you set it yourself, through
   `extraArgs` or `extraEnv`; an agent started with the old flag does not start.
 - New: an agent whose server has no public primary address of an address family the group uses stays out of the
