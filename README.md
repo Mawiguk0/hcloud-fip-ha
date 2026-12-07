@@ -18,10 +18,10 @@ seconds when that node fails, and without noticeable downtime when the node is t
 > - Where it stands: a first deployment on real Hetzner Cloud servers found a bug that the tests in kind had missed
 >   (a leader that had been frozen took the IPs back; fixed after `0.1.0-alpha.1`), and gave
 >   [first measurements](docs/operation.md#measured-on-real-servers). Powering off the holder took almost a
->   minute in the first test because of a second bug; since `0.1.0-alpha.4` it takes 20 to 27 seconds in the runs
->   so far, and a fix for the slowest part is not measured yet. An outage of the Hetzner API, an invalid token and
->   three candidates have been tested on real servers. Flags, chart values and metric names may still change
->   without notice.
+>   minute in the first test because of a second bug; that and a slow first connection to the Hetzner API are
+>   fixed, and the latest run took 12 to 13 seconds. An outage of the Hetzner API, an invalid token and three
+>   candidates have been tested on real servers. Flags, chart values and metric names may still change without
+>   notice.
 > - What is missing for a beta and for `0.1.0`: see [Leaving alpha](docs/design.md#leaving-alpha).
 > - How it was built: the code was written with an AI coding assistant (Claude Code) from the requirements and
 >   design in `docs/`, and is being reviewed and operated by the maintainer. Read it before you give it a token for
@@ -45,7 +45,8 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
   is a standby.
 - **Failover as fast as Hetzner allows.** A node that fails hard costs about 10 to 20 seconds with the defaults: 6 to
   8 seconds until another node holds the lease, the rest is Hetzner carrying out the assignment (3 to 13 seconds,
-  mostly 4 to 8). Measured so far: 20 to 27 seconds when the node was powered off.
+  mostly 4 to 8). Measured when the node was powered off: 12 to 13 seconds
+  in the latest run, 20 to 27 in earlier versions.
 - **Planned handover without downtime.** On drain, cordon, reboot or a rollout, the IPs move first and the old node
   stops serving afterwards.
 - **No flapping.** The IPs do not move back automatically, and a node has to be healthy for a while before it may

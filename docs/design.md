@@ -233,8 +233,9 @@ with a reference to the test, the measurement or the pull request.
       `0.1.0-alpha.6`, see [operation.md](operation.md#measured-on-real-servers).
 - [x] Measured on real servers: three candidates. Planned handover and a hard failure; exactly one standby takes
       over, and nothing flaps. Done with `0.1.0-alpha.6`.
-- [ ] A hard failure measured again with the short connect timeout and the DNS options of the chart: the run with
-      three candidates lost 10 seconds on the first request to Hetzner.
+- [x] A hard failure measured again with the short connect timeout and the DNS options of the chart: the run with
+      three candidates lost 10 seconds on the first request to Hetzner. Done with `0.1.0-alpha.7`: 12 to 13
+      seconds, one run.
 - [x] An end-to-end test with several control-plane nodes in which an API server dies together with the holder
       (the class of problem that cost a minute in `0.1.0-alpha.2`): `make e2e-ha`, see [Testing](#testing).
 - [ ] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only
