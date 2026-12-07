@@ -211,6 +211,9 @@ test/e2e/                kind-based tests with the Hetzner API mock
   - A shorter request timeout for the lease client, or not starting the full lease duration again after a reconnect
     (that part is client-go's leader election).
   - A shorter lease. It makes failovers more likely when the Kubernetes API is slow for a moment.
+- A candidate without a primary address of an address family (a server without a primary IPv6, for example)
+  cannot get the Floating IPs of that family, and nothing stops it from taking the lease. Idea: check at startup
+  and stay out of the election, with an event.
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
   would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
