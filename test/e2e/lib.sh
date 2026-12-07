@@ -48,7 +48,12 @@ wait_for() {
   done
 }
 ips_on() { [ "$(assigned)" = "$(server_of "$1") $(server_of "$1")" ]; }
-ips_away_from() { ! assigned | grep -qw "$(server_of "$1")" && ! assigned | grep -qw 0; }
+# An empty answer means the request failed (the API server may be frozen), not that the IPs have moved.
+ips_away_from() {
+  local servers
+  servers=$(assigned) && [ -n "$servers" ] || return 1
+  ! grep -qw "$(server_of "$1")" <<<"$servers" && ! grep -qw 0 <<<"$servers"
+}
 settled() { local h; h=$(holder); [ -n "$h" ] && ips_on "$h"; }
 
 # expect_failover OLD_LEADER MAX_SECONDS: waits until the IPs are on another node and prints the duration.
