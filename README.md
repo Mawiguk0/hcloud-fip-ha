@@ -43,7 +43,7 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
 - **Any eligible node can carry the IPs.** One node holds them at a time (active/passive). Every other eligible node
   is a standby.
 - **Fast failover.** Target: under 10 seconds after a node fails hard. Not met yet: a powered-off node cost about 20
-  seconds in the worst case measured so far, of which Hetzner needs 4 to 8 to carry out the assignment.
+  seconds in the worst case measured so far, of which Hetzner needed 8 to carry out the assignment.
 - **Planned handover without downtime.** On drain, cordon, reboot or a rollout, the IPs move first and the old node
   stops serving afterwards.
 - **No flapping.** The IPs do not move back automatically, and a node has to be healthy for a while before it may
