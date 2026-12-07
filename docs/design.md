@@ -152,6 +152,10 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - `make e2e` creates a kind cluster with three candidates, installs the chart and exercises drift correction, cordon,
   an unhealthy ingress, graceful shutdown, a leader node that is frozen (`docker pause`) for longer than the
   reconcile interval and must not take the IPs back when it wakes up, and a rollout.
+- `make e2e-ha` creates a kind cluster with three control-plane nodes, two of them candidates. It restarts the
+  standby until its connection for the lease ends at the API server on the leader's node (read from the connection
+  tracking table of the node), freezes that node and expects the failover within 30 seconds. Without the lease
+  client from `internal/kubeclient` this test fails: the standby stays on the dead connection.
 - Tests on real Hetzner servers are manual and need the consent of whoever pays for them.
 
 ## Decisions made during implementation
@@ -197,7 +201,6 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - The client for the Node watch and the events still stays on a dead API server for up to 45 seconds. That delays
   the reaction to a cordon and the events, not a failover. `HTTP2_READ_IDLE_TIMEOUT_SECONDS` and
   `HTTP2_PING_TIMEOUT_SECONDS` (via `extraEnv`) shorten it for the whole process; untested.
-- The end-to-end test has no API server on the node it freezes, so it cannot see this class of problem.
 - G-2: with the defaults a powered-off holder cost about 20 s in the worst case measured (12 s until the lease,
   8 s Hetzner). The 3 to 5 s that the worst case adds are left alone for now: they only occur when the standby's
   API connection ended at the dying API server, and removing them means changing the leader election, where the
@@ -210,4 +213,35 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
   would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
-- Leaving alpha: needs the measurements above and some weeks of real operation.
+
+## Leaving alpha
+
+The steps are `0.1.0-alpha.N`, then `0.1.0-beta.N`, then `0.1.0`. A criterion counts as met when it is ticked here
+with a reference to the test, the measurement or the pull request.
+
+### For `0.1.0-beta.1`: the feature set is complete and the interfaces are frozen
+
+- [ ] Measured on real servers: an outage of the Hetzner API or an invalid token while a failover is due. The new
+      leader reports `AssignmentFailed`, retries, and assigns the IPs once the API works again.
+- [ ] Measured on real servers: three candidates. Planned handover and a hard failure; exactly one standby takes
+      over, and nothing flaps.
+- [x] An end-to-end test with several control-plane nodes in which an API server dies together with the holder
+      (the class of problem that cost a minute in `0.1.0-alpha.2`): `make e2e-ha`, see [Testing](#testing).
+- [ ] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only
+      with a note in the release notes.
+- [ ] Every variant the docs mark as "not tried" is either tried or kept on purpose with that mark.
+
+### For `0.1.0`: the first release without the alpha or beta notice
+
+- [ ] About four weeks of operation of a beta on real servers without a new bug in the leader election or the
+      assignment, with at least one hard failure of the holder in that time, unplanned or triggered on purpose.
+- [ ] A rollout from the beta to the release candidate that behaves as documented.
+- [ ] Welcome, not required: a second deployment. All experience so far comes from one cluster.
+
+### Not criteria
+
+These stay documented limits and do not hold up a release:
+
+- the 3 to 5 seconds a hard failure takes longer when the standby's API connection ended at the dying API server,
+- a rollout that moves the IPs twice,
+- a broken public path of the leader that the local health check does not see.
