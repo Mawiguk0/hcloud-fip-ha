@@ -35,6 +35,9 @@ chart-lint:
 	helm template hcloud-fip-ha $(CHART) --namespace kube-system \
 		--set floatingIPs.selector=role=ingress --set token.existingSecret=hcloud-fip-ha \
 		--set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true >/dev/null
+	@# The old name of health.checks must fail instead of being ignored: no health check would run.
+	! helm template hcloud-fip-ha $(CHART) --set floatingIPs.selector=role=ingress \
+		--set token.existingSecret=hcloud-fip-ha --set 'healthChecks={tcp://:443}' >/dev/null 2>&1
 
 # End-to-end test in kind against a mock of the Hetzner Cloud API. Needs docker, kind, kubectl, helm and jq.
 e2e:

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,6 +61,9 @@ type Config struct {
 	RateLimitReserve  int
 	HandoverTimeout   time.Duration
 	ReleaseOnCordon   bool
+	// CheckAddressFamilies keeps the agent out of the election as long as its server has no public primary
+	// address of an address family that the group of Floating IPs uses.
+	CheckAddressFamilies bool
 
 	Logger  *slog.Logger
 	Metrics *metrics.Metrics
@@ -108,6 +112,10 @@ func New(cfg Config) (*Agent, error) {
 			Namespace:  cfg.LeaseNamespace,
 			Name:       cfg.LeaseName,
 		},
+	}
+
+	if cfg.CheckAddressFamilies {
+		a.gate.blocked = "the public addresses of the server have not been checked yet"
 	}
 
 	var err error
@@ -207,6 +215,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	})
 
 	go a.checker.Run(ctx)
+	if a.cfg.CheckAddressFamilies {
+		go a.checkAddressFamilies(ctx, serverID)
+	}
 	a.started.Store(true)
 	a.publish(a.gate.snapshot())
 	log.Info("agent started", "identity", a.identity, "server", serverID,
@@ -255,6 +266,89 @@ func (a *Agent) resolveServer(ctx context.Context) (int64, bool) {
 		}
 		backoff = min(backoff*2, resolveRetryMax)
 	}
+}
+
+// addressFamilyRecheck is the time between two checks of the address families while the server lacks one. Adding
+// a primary address needs the server to be powered off, so this is rarely what ends the wait.
+const addressFamilyRecheck = time.Minute
+
+// checkAddressFamilies keeps the agent out of the election until its server has a public primary address of
+// every address family the group uses. Hetzner refuses to assign a Floating IP of a family the server has no
+// primary address of; a leader on such a server would hold the lease and never get all the IPs.
+//
+// It runs once at startup and ends with the first check that passes. A Floating IP of another family that joins
+// the group later is not noticed here; the assignment then fails with an event.
+func (a *Agent) checkAddressFamilies(ctx context.Context, serverID int64) {
+	log := a.cfg.Logger
+	backoff := time.Second
+	reported := ""
+	for {
+		missing, err := a.missingAddressFamilies(ctx, serverID)
+		var wait time.Duration
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Error("could not check the public addresses of the server, retrying",
+				"error", err, "retryIn", backoff.String())
+			wait = backoff
+			backoff = min(backoff*2, resolveRetryMax)
+		case missing == "":
+			if reported != "" {
+				log.Info("the server has the public addresses the group needs")
+			}
+			a.publish(a.gate.update(func(g *gate) { g.blocked = "" }))
+			return
+		default:
+			reason := fmt.Sprintf("the server has no public %s address, but the group has a Floating IP of that kind", missing)
+			if reason != reported {
+				reported = reason
+				log.Error("staying out of the election: "+reason, "server", serverID,
+					"recheckIn", addressFamilyRecheck.String())
+				a.recorder.Eventf(a.leaseRef, corev1.EventTypeWarning, "MissingPublicAddress",
+					"%s stays out of the election: %s", a.cfg.NodeName, reason)
+			}
+			a.publish(a.gate.update(func(g *gate) { g.blocked = reason }))
+			wait = addressFamilyRecheck
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// missingAddressFamilies returns the address families ("IPv4", "IPv6" or "IPv4 and IPv6") that the group uses
+// and the server has no public primary address of, or "".
+func (a *Agent) missingAddressFamilies(ctx context.Context, serverID int64) (string, error) {
+	ips, err := a.cfg.Hetzner.FloatingIPs(ctx)
+	if err != nil {
+		return "", err
+	}
+	needV4, needV6 := false, false
+	for _, ip := range ips {
+		if ip.IsIPv6() {
+			needV6 = true
+		} else {
+			needV4 = true
+		}
+	}
+	if !needV4 && !needV6 {
+		return "", nil
+	}
+	publicNet, err := a.cfg.Hetzner.ServerPublicNet(ctx, serverID)
+	if err != nil {
+		return "", err
+	}
+	var missing []string
+	if needV4 && !publicNet.IPv4 {
+		missing = append(missing, "IPv4")
+	}
+	if needV6 && !publicNet.IPv6 {
+		missing = append(missing, "IPv6")
+	}
+	return strings.Join(missing, " and "), nil
 }
 
 // compete takes part in the leader election until the node is no longer eligible or ctx is done. It returns

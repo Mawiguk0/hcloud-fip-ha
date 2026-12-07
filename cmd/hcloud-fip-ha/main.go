@@ -123,6 +123,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		RateLimitReserve:     cfg.RateLimitReserve,
 		HandoverTimeout:      cfg.HandoverTimeout,
 		ReleaseOnCordon:      cfg.ReleaseOnCordon,
+		CheckAddressFamilies: cfg.CheckAddressFamilies,
 		Logger:               logger,
 		Metrics:              met,
 	})

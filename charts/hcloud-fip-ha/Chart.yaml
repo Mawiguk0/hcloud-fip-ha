@@ -1,6 +1,6 @@
 apiVersion: v2
 name: hcloud-fip-ha
-description: High availability for Hetzner Cloud Floating IPs in Kubernetes (alpha, proof of concept)
+description: High availability for Hetzner Cloud Floating IPs in Kubernetes (beta)
 type: application
 # version and appVersion are set by the release workflow from the Git tag.
 version: 0.0.0

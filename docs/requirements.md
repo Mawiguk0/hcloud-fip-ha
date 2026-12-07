@@ -86,7 +86,7 @@ and the ingress itself.
     failovers of its own. That is not a default of this project.
 - **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the
   project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
-  not call the API.
+  not call the API, apart from a few requests at startup.
 - **NFR-3 Footprint.** Under 30 MiB memory, negligible CPU. Static binary in a minimal image.
 - **NFR-4 Pod security.** Non-root, read-only root filesystem, all capabilities dropped, no `hostNetwork`, compatible
   with the Pod Security Standard `restricted`.
@@ -95,7 +95,7 @@ and the ingress itself.
 - **NFR-6 Secrets.** Hetzner token from a Kubernetes Secret (file mount preferred). Never in logs, events, metrics or
   error messages. Documentation recommends a dedicated token for this tool.
 - **NFR-7 Supply chain.** Dependencies and CI actions pinned (actions by commit SHA), updates through Renovate,
-  images for amd64 and arm64 with SBOM, signed with cosign (keyless). Alpha pre-releases only so far.
+  images for amd64 and arm64 with SBOM, signed with cosign (keyless). Pre-releases only so far.
 - **NFR-8 Kubernetes versions.** The three newest minor versions.
 - **NFR-9 Testability.** The Hetzner API behind an interface; unit tests with a fake; end-to-end tests in kind against
   a mock of the Hetzner API; optional manual tests on real servers.

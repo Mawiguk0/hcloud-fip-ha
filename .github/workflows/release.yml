@@ -94,8 +94,13 @@ jobs:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           identity="^$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/tags/"
+          case "$VERSION" in
+            *-alpha.*) notice="Alpha / proof of concept, still being tested. Do not rely on it for production traffic yet." ;;
+            *-*) notice="Pre-release. Interfaces are frozen; all experience so far comes from one cluster, so be careful with production traffic." ;;
+            *) notice="" ;;
+          esac
           cat >notes.md <<EOF
-          > Alpha / proof of concept, still being tested. Do not rely on it for production traffic yet.
+          ${notice:+> $notice}
 
           - Image: \`$IMAGE:$VERSION\` (\`$DIGEST\`), linux/amd64 and linux/arm64
           - Chart: \`oci://$CHARTS/hcloud-fip-ha\`, version \`$VERSION\`

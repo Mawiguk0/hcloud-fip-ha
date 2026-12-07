@@ -1,6 +1,6 @@
 # Operation
 
-> `hcloud-fip-ha` is alpha software and still being tested. The times in the tables come from the design and from
+> `hcloud-fip-ha` is beta software. The times in the tables come from the design and from
 > tests against a mock of the Hetzner API. What was measured on real servers so far is under
 > [Measured on real servers](#measured-on-real-servers).
 
@@ -34,6 +34,7 @@ Events are attached to the Lease:
 | `NoFloatingIPs` | Warning | The selector matches no Floating IP |
 | `FloatingIPNotFound` | Warning | A Floating IP configured by name or ID does not exist |
 | `HandoverTimeout` | Warning | The leader shut down and nobody took over in time |
+| `MissingPublicAddress` | Warning | An agent stays out of the election: its server has no public primary address of an address family (IPv4, IPv6) the group uses |
 
 ## Planned maintenance
 
@@ -66,6 +67,7 @@ Events are attached to the Lease:
 | Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
 | Kubernetes API down for everybody | No leader election, so no failover. Nobody assigns anything; the IPs stay where they are | none, as long as the holder keeps serving |
 | Hetzner Cloud API down or token invalid | The IPs stay on the server they are assigned to, and it keeps serving. A new leader cannot assign the IPs: it retries with backoff (0.25 s up to 10 s) and reports `AssignmentFailed` once. A leader that shuts down reports `HandoverTimeout`. An agent that restarts cannot become a candidate if it needs the API to find its server, see [prerequisites.md](prerequisites.md#6-node-names-and-server-names) | none while the holder serves; until the API works again if a failover was needed |
+| A candidate's server has no public primary address of an address family the group uses (no primary IPv6, for example) | Its agent stays out of the election and reports `MissingPublicAddress`; it checks again every minute. The other candidates are not affected | none |
 | All candidates unhealthy or cordoned | Nobody holds the lease. The IPs stay on the last holder | depends on why they are unhealthy |
 | Somebody reassigns an IP by hand | The leader moves it back at the next reconcile (within 30 s) and reports `DriftCorrected` | up to the reconcile interval |
 | Holder's public network is broken, cluster network works | **Not detected.** The local health check and the lease are both fine | until someone intervenes: cordon the node |
@@ -321,6 +323,13 @@ The message of the event has the error from the Hetzner API.
 The agent is ready when it knows its Node, its Hetzner server and its health state. The log says which is missing.
 `could not map the node to a Hetzner server` is the usual one: node name and server name differ and there is no
 `spec.providerID` from the Hetzner CCM. Set the annotation `hcloud-fip-ha/server-id` on the Node.
+
+### `MissingPublicAddress`
+
+The agent on that node is ready, but does not compete for the lease: Hetzner would refuse to assign part of the
+Floating IPs to its server. Add the missing primary address to the server (it has to be powered off for that), or
+take the node out of the candidates. The agent checks again every minute and joins the election by itself. If the
+check is wrong for your setup, `checkAddressFamilies: false` switches it off; please open an issue then.
 
 ### Tuning the failover time
 
