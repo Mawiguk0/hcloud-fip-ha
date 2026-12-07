@@ -64,7 +64,7 @@ Details: [docs/design.md](docs/design.md).
 
 ## Getting started
 
-1. [Prerequisites](docs/prerequisites.md): the Floating IPs on the network interface of every candidate node, an
+1. [Prerequisites](docs/prerequisites.md): the Floating IPs configured on every candidate node, an
    ingress that listens on them, a Hetzner API token.
 2. [Installation](docs/installation.md) with the Helm chart:
 

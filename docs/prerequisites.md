@@ -9,42 +9,56 @@ Hetzner routes a Floating IP to the server it is assigned to, but the server onl
 is configured on its network interface. Configure every Floating IP of the group on **every** candidate node,
 permanently, no matter which node currently holds it. An address that is configured but not assigned does no harm.
 
+Where the address goes matters, see the warning below. The layout that has been run on real servers (Ubuntu with
+netplan, Cilium with iptables masquerading) is: the IPv4 Floating IP on `lo`, the IPv6 Floating IP on the main
+interface with a preferred lifetime of 0.
+
 Example with netplan (Ubuntu), in a file of its own such as `/etc/netplan/60-floating-ip.yaml`:
 
 ```yaml
 network:
   version: 2
   ethernets:
-    eth0:
+    lo:
       addresses:
         - 203.0.113.10/32
-        - 2001:db8:1234::1/64
+    eth0:
+      addresses:
+        - "2001:db8:1234::1/64":
+            lifetime: 0
 ```
 
-Example with systemd-networkd, as a drop-in such as `/etc/systemd/network/10-eth0.network.d/floating-ip.conf`:
+- **IPv4 on `lo`.** Hetzner delivers the packets to the server, and Linux accepts packets for any of its addresses
+  on any interface, so the address does not have to be on the interface the traffic arrives on. `127.0.0.1` stays
+  where it is.
+- **IPv6 on the main interface, deprecated.** `lifetime: 0` sets the preferred lifetime to 0 (`preferred_lft 0` in
+  `ip addr`). The address keeps accepting traffic, but the node never picks it as the source of its own
+  connections. It stays on the main interface because the kernel does not answer Neighbor Discovery there for an
+  address on `lo`, and whether Hetzner needs that for a Floating IPv6 is not documented.
 
-```ini
-[Address]
-Address=203.0.113.10/32
+With systemd-networkd the same settings are `Address=` in an `[Address]` section of the `.network` file of the
+interface, plus `PreferredLifetime=0` for the IPv6 address. This variant has not been tried with this project.
 
-[Address]
-Address=2001:db8:1234::1/64
-```
+To move an address on a running node: `ip addr del 203.0.113.10/32 dev eth0 && ip addr add 203.0.113.10/32 dev lo`.
+Do it on a standby; on the holder it interrupts IPv4 for a moment.
 
-The name of the interface depends on the image and the server type (`eth0`, `enp1s0`, ...). See also the
-[Hetzner documentation](https://docs.hetzner.com/cloud/floating-ips/persistent-configuration/).
+The name of the main interface depends on the image and the server type (`eth0`, `enp1s0`, ...). The
+[Hetzner documentation](https://docs.hetzner.com/cloud/floating-ips/persistent-configuration/) puts the Floating IP
+on the main interface, which is where the following problem comes from.
 
-**The Floating IP must not become the first address of the interface.** iptables `MASQUERADE`, which many CNI
-setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
+**An IPv4 Floating IP must not become the first address of the main interface.** iptables `MASQUERADE`, which many
+CNI setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
 address of the outgoing interface as the source. A statically configured Floating IP can come up before the address
 from DHCP, typically after a reboot. Then every pod on that node sends with the Floating IP as source, the answers
 go to the node that holds the IP, and the pods on the node are cut off from the internet, the agent included ("could
 not map the node to a Hetzner server"). The first deployment ran into exactly this.
 
-- Check after a reboot: `ip -4 addr show eth0` has to list the primary address of the server first.
-- Ways out: configure the primary address statically as well, so the order is fixed; or put the Floating IPs on
-  `lo` or a dummy interface instead. Which one fits depends on the image and the CNI. Neither has been tried with
-  this project yet.
+- With the Floating IP on `lo` this cannot happen. On the first deployment the layout above came through a reboot
+  with the address still on `lo` and pods sending with the node's own address, as standby and as holder.
+- If the Floating IP has to stay on the main interface, configure the primary address statically as well, so the
+  order is fixed, and check after a reboot: `ip -4 addr show eth0` has to list the primary address of the server
+  first. This variant has not been tried with this project.
+- Not covered by any test so far: nodes whose pods have IPv6 addresses of their own.
 
 `hcloud-fip-ha` does not manage these addresses. It runs without `hostNetwork` and without capabilities on purpose.
 
@@ -136,7 +150,8 @@ startup; restart the agent on the node after changing an annotation.
 ## Checklist
 
 - [ ] At least two candidate nodes, in the same Hetzner location as the Floating IPs.
-- [ ] Every Floating IP is configured on the interface of every candidate (`ip addr show`).
+- [ ] Every Floating IP is configured on every candidate (`ip addr show`), IPv4 not as the first address of the main
+      interface.
 - [ ] The ingress runs on every candidate and answers on the Floating IP locally:
       `curl --resolve example.com:443:203.0.113.10 https://example.com/` on each node.
 - [ ] The health check endpoint answers from a pod on the same node.
