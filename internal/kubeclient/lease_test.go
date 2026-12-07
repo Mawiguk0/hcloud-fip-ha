@@ -9,6 +9,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -125,5 +126,18 @@ func TestOrdinaryClientStaysOnADeadAPIServer(t *testing.T) {
 	}
 	if got := api.count(); got != 1 {
 		t.Fatalf("expected the ordinary client to stay on its connection, got %d connections", got)
+	}
+}
+
+func TestCloseOnErrorCanBeUnwrapped(t *testing.T) {
+	inner := http.DefaultTransport
+	var rt http.RoundTripper = &closeOnError{next: inner, closeAll: func() {}}
+
+	wrapper, ok := rt.(utilnet.RoundTripperWrapper)
+	if !ok {
+		t.Fatal("closeOnError does not implement RoundTripperWrapper, so client-go cannot cancel requests through it")
+	}
+	if wrapper.WrappedRoundTripper() != inner {
+		t.Error("WrappedRoundTripper did not return the transport underneath")
 	}
 }

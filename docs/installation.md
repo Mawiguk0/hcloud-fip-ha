@@ -52,7 +52,8 @@ helm install hcloud-fip-ha oci://ghcr.io/mawiguk0/charts/hcloud-fip-ha \
 ```
 
 Versions are listed on the [releases page](https://github.com/Mawiguk0/hcloud-fip-ha/releases). Image and chart are
-signed with cosign (keyless); see the release notes for how to verify them.
+signed with cosign (keyless); see the release notes for how to verify them. Verifying needs cosign 3 or newer: the
+signatures are stored in the bundle format that cosign 2 does not find ("no signatures found").
 
 All values with their defaults are documented in
 [charts/hcloud-fip-ha/values.yaml](../charts/hcloud-fip-ha/values.yaml).

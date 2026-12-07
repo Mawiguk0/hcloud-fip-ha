@@ -100,7 +100,7 @@ jobs:
           - Image: \`$IMAGE:$VERSION\` (\`$DIGEST\`), linux/amd64 and linux/arm64
           - Chart: \`oci://$CHARTS/hcloud-fip-ha\`, version \`$VERSION\`
 
-          Verify the signature of the image:
+          Verify the signature of the image (needs cosign 3 or newer; cosign 2 reports "no signatures found"):
 
           \`\`\`sh
           cosign verify $IMAGE@$DIGEST \\
