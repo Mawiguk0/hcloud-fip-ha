@@ -64,7 +64,7 @@ Events are attached to the Lease:
 | Holder cannot reach the Kubernetes API, but is otherwise fine | It cannot renew and stops acting after the renew deadline (4 s); another candidate takes over after the lease duration | as for a dead node |
 | Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
 | Kubernetes API down for everybody | No leader election, so no failover. Nobody assigns anything; the IPs stay where they are | none, as long as the holder keeps serving |
-| Hetzner Cloud API down or token invalid | A new leader cannot assign the IPs. It retries with backoff (0.25 s up to 10 s) and reports `AssignmentFailed` | until the API works again, if a failover was needed |
+| Hetzner Cloud API down or token invalid | The IPs stay on the server they are assigned to, and it keeps serving. A new leader cannot assign the IPs: it retries with backoff (0.25 s up to 10 s) and reports `AssignmentFailed` once. A leader that shuts down reports `HandoverTimeout`. An agent that restarts cannot become a candidate if it needs the API to find its server, see [prerequisites.md](prerequisites.md#6-node-names-and-server-names) | none while the holder serves; until the API works again if a failover was needed |
 | All candidates unhealthy or cordoned | Nobody holds the lease. The IPs stay on the last holder | depends on why they are unhealthy |
 | Somebody reassigns an IP by hand | The leader moves it back at the next reconcile (within 30 s) and reports `DriftCorrected` | up to the reconcile interval |
 | Holder's public network is broken, cluster network works | **Not detected.** The local health check and the lease are both fine | until someone intervenes: cordon the node |
@@ -160,7 +160,16 @@ A fourth run with `0.1.0-alpha.5` on the same cluster, probes every 0.3 s:
   action reported success at 9.9 s.
 - This rollout moved the IPs only once, because the DaemonSet happened to replace the standby first.
 
-Not measured yet: an outage of the Hetzner API, an invalid token, more than two candidates.
+**The Hetzner API unreachable** (`0.1.0-alpha.5`, the path from the agents to the API blocked for four minutes, so
+requests timed out): the leader reported `AssignmentFailed` once and tried again about every 10 seconds. A planned
+handover during the block moved the lease but not the IPs: the new leader could not assign them, the old holder
+kept serving, and there was no gap from outside. 21 seconds after the block was lifted the new leader had assigned
+the IPs (one request that was still in flight had to time out first); gap at that move IPv4 1.6 s, IPv6 0.6 s. No
+pod had to be restarted. The agent pod that replaced the old leader could not start during the block, because it
+maps its node by name through the API, and came back 41 seconds after the block was lifted; later versions retry
+at least every 10 seconds.
+
+Not measured yet: an invalid token, more than two candidates.
 
 ### Restarting the ingress on the holder
 
@@ -203,12 +212,12 @@ for the Service `<release>-metrics` and a `VMRule` with the rules from
 | `hcloud_fip_ha_node_cordoned` | gauge | 1 if the node is cordoned |
 | `hcloud_fip_ha_eligible` | gauge | 1 if the agent competes for the lease |
 | `hcloud_fip_ha_health_checks_total{check,result}` | counter | Single health check results (`pass`, `fail`) |
-| `hcloud_fip_ha_floating_ips` | gauge | Floating IPs in the group, as seen by the leader. 0 on standbys |
-| `hcloud_fip_ha_floating_ips_misassigned` | gauge | Floating IPs the leader could not assign in its last reconcile. 0 on standbys |
+| `hcloud_fip_ha_floating_ips` | gauge | Floating IPs in the group, as the leader last saw them. 0 on standbys |
+| `hcloud_fip_ha_floating_ips_misassigned` | gauge | Floating IPs the leader could not assign in its last reconcile that reached the Hetzner API. 0 on standbys |
 | `hcloud_fip_ha_assignments_total{result}` | counter | Assignments (`success`, `error`) |
 | `hcloud_fip_ha_assignment_duration_seconds` | histogram | Time until Hetzner reports an assignment as finished |
 | `hcloud_fip_ha_reconciles_total{result}` | counter | Reconcile runs of the leader |
-| `hcloud_fip_ha_last_successful_reconcile_timestamp_seconds` | gauge | Last reconcile with all IPs in place |
+| `hcloud_fip_ha_last_successful_reconcile_timestamp_seconds` | gauge | Last reconcile with all IPs in place. On the leader, its age is the signal for "cannot reach the Hetzner API" |
 | `hcloud_fip_ha_last_failover_timestamp_seconds` | gauge | Last time this agent took over IPs after becoming leader |
 | `hcloud_fip_ha_api_requests_total{code}` | counter | Hetzner API requests by HTTP status (`error`: no response) |
 | `hcloud_fip_ha_api_ratelimit_remaining` | gauge | Remaining API requests in the window, -1 if unknown |
@@ -228,7 +237,16 @@ hcloud_fip_ha_leader == 1
 
 # A failover or handover happened in the last 15 minutes.
 time() - max(hcloud_fip_ha_last_failover_timestamp_seconds) < 900
+
+# The leader has not completed a reconcile for two minutes: Hetzner API down, token invalid, selector empty.
+time() - max(
+  hcloud_fip_ha_last_successful_reconcile_timestamp_seconds and on (instance) hcloud_fip_ha_leader == 1
+) > 120
 ```
+
+The last one is the alert `FloatingIPReconcileFailing` of the chart. `FloatingIPNotAssigned` cannot stand in for it:
+a leader that cannot list the Floating IPs does not know whether they are misassigned. Up to `0.1.0-alpha.5` no
+alert fired during an outage of the Hetzner API.
 
 A failover means the system worked. It deserves a look the next morning, not a page at night; the example alert has
 the severity `warning` for that reason (`metrics.prometheusRule.failoverSeverity`).
@@ -248,7 +266,8 @@ the severity `warning` for that reason (`metrics.prometheusRule.failoverSeverity
 The message of the event has the error from the Hetzner API.
 
 - `unauthorized`: the token is wrong, was revoked, or belongs to another project. Update the Secret; no restart
-  needed.
+  needed. If a secret operator (External Secrets, ...) owns the Secret, change the token in its source: the operator
+  overwrites a manual edit of the Secret within seconds.
 - `locked` / `conflict`: another action is running on the IP or the server. Goes away on its own.
 - `rate_limit_exceeded`: the project has used up its 3600 requests per hour. Find the tool that uses them
   (`hcloud_fip_ha_api_requests_total` shows the share of this one).
