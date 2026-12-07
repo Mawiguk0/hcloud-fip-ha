@@ -129,3 +129,6 @@ metrics:
     labels: {}
     # Severity of the alert that fires after a failover.
     failoverSeverity: warning
+    # Severity of the alert that fires when the leader cannot reach the Hetzner API (outage, invalid token). The
+    # Floating IPs stay where they are in that case, but a failover would not work.
+    reconcileFailingSeverity: warning

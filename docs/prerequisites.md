@@ -46,6 +46,11 @@ The name of the main interface depends on the image and the server type (`eth0`,
 [Hetzner documentation](https://docs.hetzner.com/cloud/floating-ips/persistent-configuration/) puts the Floating IP
 on the main interface, which is where the following problem comes from.
 
+**Every candidate needs an IPv6 default route if the group has an IPv6 Floating IP.** A server that was created
+without a primary IPv6 address has none. It would receive the traffic for the Floating IP and could not answer.
+The gateway at Hetzner is always `fe80::1`: `ip -6 route` has to show `default via fe80::1 dev eth0`. With netplan
+that is a `routes` entry (`to: default`, `via: fe80::1`) on the main interface.
+
 **An IPv4 Floating IP must not become the first address of the main interface.** iptables `MASQUERADE`, which many
 CNI setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
 address of the outgoing interface as the source. A statically configured Floating IP can come up before the address
@@ -146,6 +151,14 @@ The agent has to know which Hetzner server its node is. In this order:
 
 So with the Hetzner CCM, or if nodes are named like their servers, there is nothing to do. The mapping is read once at
 startup; restart the agent on the node after changing an annotation.
+
+Steps 2 and 4 ask the Hetzner API for the server. An agent that starts while the API is unreachable then waits and
+is no candidate until the API is back. Steps 1 and 3 need no request. If you run without the Hetzner CCM, consider
+setting `hcloud-fip-ha/server-id` on the candidates, so a restarted agent does not depend on the API:
+
+```sh
+kubectl annotate node node-1 hcloud-fip-ha/server-id=12345
+```
 
 ## Checklist
 

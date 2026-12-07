@@ -168,7 +168,13 @@ func (m *Metrics) Assignment(duration time.Duration, err error) {
 	m.assignDuration.Observe(duration.Seconds())
 }
 
-// Reconcile records one reconcile run of the leader.
+// ReconcileFailed records a reconcile that could not even list the Floating IPs. The two gauges keep their last
+// values: what the leader does not know is not zero.
+func (m *Metrics) ReconcileFailed() {
+	m.reconciles.WithLabelValues("error").Inc()
+}
+
+// Reconcile records a reconcile that got as far as knowing where the Floating IPs are.
 func (m *Metrics) Reconcile(total, misassigned int, err error) {
 	m.floatingIPs.Set(float64(total))
 	m.misassigned.Set(float64(misassigned))

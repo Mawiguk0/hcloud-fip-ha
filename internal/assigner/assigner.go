@@ -39,6 +39,7 @@ type Recorder interface {
 type Metrics interface {
 	Assignment(duration time.Duration, err error)
 	Reconcile(total, misassigned int, err error)
+	ReconcileFailed()
 	Failover()
 }
 
@@ -176,7 +177,7 @@ func (a *Assigner) Ensure(parent context.Context) (moved []hetzner.FloatingIP, e
 
 	ips, err := a.cfg.Client.FloatingIPs(ctx)
 	if err != nil {
-		a.cfg.Metrics.Reconcile(0, 0, err)
+		a.cfg.Metrics.ReconcileFailed()
 		return nil, err
 	}
 	a.warnAboutMissing(ips)

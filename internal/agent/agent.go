@@ -230,6 +230,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// resolveRetryMax caps the wait between attempts to map the node to its server. An agent that restarts during an
+// outage of the Hetzner API should be back soon after the API is.
+const resolveRetryMax = 10 * time.Second
+
 // resolveServer maps the node to its Hetzner server. It retries until it works, because nothing else can be
 // done without the server ID.
 func (a *Agent) resolveServer(ctx context.Context) (int64, bool) {
@@ -249,7 +253,7 @@ func (a *Agent) resolveServer(ctx context.Context) (int64, bool) {
 			return 0, false
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, time.Minute)
+		backoff = min(backoff*2, resolveRetryMax)
 	}
 }
 
