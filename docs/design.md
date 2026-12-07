@@ -105,6 +105,8 @@ at 3 to 13 s per assignment, mostly 4 to 8, see [operation.md](operation.md#meas
   current assignment of every IP.
 - Find the own server: from an annotation or `spec.providerID` without a request, otherwise `GET /servers?name=`,
   once at startup.
+- Check the address families: one `GET /floating_ips` and one `GET /servers/{id}` per agent at startup, see
+  [below](#decisions-made-during-implementation). While the check fails it is repeated every minute.
 - Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action every 500 ms until it is finished
   (Hetzner mostly needs 4 to 8 seconds, so 10 to 20 requests per IP). Several
   IPs are assigned in parallel.
@@ -113,7 +115,8 @@ at 3 to 13 s per assignment, mostly 4 to 8, see [operation.md](operation.md#meas
   before its action is finished.
 - Rate limit: `RateLimit-Remaining` is read from every response and exported. Below the reserve (default 300) the
   leader reconciles four times less often. Assignments after becoming leader are never delayed.
-- Standby nodes make no API calls, apart from the server lookup at startup if it is needed.
+- Standby nodes make no API calls, apart from the server lookup (if it is needed) and the check of the address
+  families at startup.
 - The retries built into hcloud-go are switched off. The assigner does its own, because it knows whether a call is
   urgent.
 
@@ -192,6 +195,15 @@ test/e2e/                kind-based tests with the Hetzner API mock
   does not wait for the callback it starts, and two assigners must not overlap.
 - **The gauges about the Floating IPs are reset at the end of a term.** Only the leader looks at the IPs. A value
   left over from its last reconcile stayed on the standby for good and kept the "not assigned" alert pending.
+- **A check of the address families at startup.** Hetzner refuses to assign a Floating IP to a server that has no
+  public primary address of the same family; seen on real servers with IPv6. A candidate like that could take the
+  lease and never get all the IPs. So every agent compares the families of the group with the public addresses of
+  its server once at startup, and stays out of the election (event `MissingPublicAddress`, pod ready, not eligible)
+  while one is missing. It is a condition of the gate like health and cordon, not of readiness: a pod that never
+  becomes ready would hold up the rollout of the DaemonSet for the other nodes. The check ends with the first pass.
+  A Floating IP of another family that joins the group later is not noticed by it; that shows as
+  `AssignmentFailed`. `--check-address-families=false` switches it off, because the IPv4 direction has not been
+  seen on real servers.
 - **golangci-lint is built from source in `make lint`.** Released binaries refuse to lint code that targets a newer
   Go version than the one they were built with.
 
@@ -214,9 +226,8 @@ test/e2e/                kind-based tests with the Hetzner API mock
   - A shorter request timeout for the lease client, or not starting the full lease duration again after a reconnect
     (that part is client-go's leader election).
   - A shorter lease. It makes failovers more likely when the Kubernetes API is slow for a moment.
-- A candidate without a primary address of an address family (a server without a primary IPv6, for example)
-  cannot get the Floating IPs of that family, and nothing stops it from taking the lease. Idea: check at startup
-  and stay out of the election, with an event.
+- The check of the address families runs at startup only. A Floating IP of a new family added to a running group
+  is noticed by the leader as `AssignmentFailed`, not by the standbys.
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
   would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
@@ -238,9 +249,17 @@ with a reference to the test, the measurement or the pull request.
       seconds, one run.
 - [x] An end-to-end test with several control-plane nodes in which an API server dies together with the holder
       (the class of problem that cost a minute in `0.1.0-alpha.2`): `make e2e-ha`, see [Testing](#testing).
-- [ ] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only
-      with a note in the release notes.
-- [ ] Every variant the docs mark as "not tried" is either tried or kept on purpose with that mark.
+- [x] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only
+      with a note in the release notes. Done for `0.1.0-beta.1`: the chart value `healthChecks` became
+      `health.checks` and the flag `--ratelimit-reserve` became `--rate-limit-reserve`, see
+      [installation.md](installation.md#upgrading-from-an-alpha-version). Everything else keeps its name,
+      including the metric `hcloud_fip_ha_api_ratelimit_remaining`, which follows the name of the response header.
+- [x] A candidate whose server cannot take the Floating IPs of an address family stays out of the election
+      (added as a criterion after it happened on real servers). Unit tests with the fake and the mock; not yet seen
+      on real servers.
+- [x] Every variant the docs mark as "not tried" is either tried or kept on purpose with that mark. Kept on
+      purpose: the configuration with systemd-networkd, the Floating IP on the main interface behind a static
+      primary address, a server without a primary IPv4, and the `HTTP2_*` variables for the Node watch.
 
 ### For `0.1.0`: the first release without the alpha or beta notice
 

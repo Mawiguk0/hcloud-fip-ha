@@ -104,7 +104,7 @@ helm install hcloud-fip-ha charts/hcloud-fip-ha --namespace "$NS" \
   --set image.repository=hcloud-fip-ha --set image.tag=e2e --set image.pullPolicy=Never \
   --set floatingIPs.selector=role=ingress \
   --set token.value=e2e-token \
-  --set 'healthChecks={http://:18080/healthz}' \
+  --set 'health.checks={http://:18080/healthz}' \
   --set-string nodeSelector.e2e/candidate=true \
   --set "extraArgs={--hcloud-endpoint=http://mockhcloud.$NS.svc:8080/v1}" >/dev/null
 kubectl -n "$NS" rollout status daemonset/hcloud-fip-ha --timeout=120s

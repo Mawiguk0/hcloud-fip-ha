@@ -46,6 +46,8 @@ type Config struct {
 	HandoverTimeout   time.Duration
 	ReleaseOnCordon   bool
 	RateLimitReserve  int
+	// CheckAddressFamilies: see agent.Config.
+	CheckAddressFamilies bool
 
 	// Hetzner API.
 	TokenFile      string
@@ -117,8 +119,11 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.DurationVar(&c.HandoverTimeout, "handover-timeout", 10*time.Second,
 		"How long a leader that shuts down waits for another node to take over the Floating IPs.")
 	fs.BoolVar(&c.ReleaseOnCordon, "release-on-cordon", true, "Give up the lease while the node is cordoned.")
-	fs.IntVar(&c.RateLimitReserve, "ratelimit-reserve", 300,
+	fs.IntVar(&c.RateLimitReserve, "rate-limit-reserve", 300,
 		"Reconcile less often while fewer Hetzner API requests than this remain in the rate limit window.")
+	fs.BoolVar(&c.CheckAddressFamilies, "check-address-families", true,
+		"Stay out of the election while the server has no public primary address of an address family "+
+			"(IPv4, IPv6) that the group of Floating IPs uses.")
 
 	fs.StringVar(&c.TokenFile, "token-file", "",
 		"File with the Hetzner Cloud API token. Read for every request. Default: $HCLOUD_TOKEN if set, "+

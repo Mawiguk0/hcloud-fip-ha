@@ -45,14 +45,16 @@ type Server struct {
 	token       string
 	actionDelay time.Duration
 	servers     map[string]int64
-	ips         []*FloatingIP
-	actions     map[int64]*action
-	nextAction  int64
-	history     []Assignment
-	failAssign  int
-	requests    int
-	rateLimit   int
-	now         func() time.Time
+	// publicNet has an entry only for servers that lack a public address.
+	publicNet  map[int64][2]bool
+	ips        []*FloatingIP
+	actions    map[int64]*action
+	nextAction int64
+	history    []Assignment
+	failAssign int
+	requests   int
+	rateLimit  int
+	now        func() time.Time
 }
 
 // New returns a mock that accepts the given token. An empty token disables the check.
@@ -60,6 +62,7 @@ func New(token string) *Server {
 	return &Server{
 		token:      token,
 		servers:    map[string]int64{},
+		publicNet:  map[int64][2]bool{},
 		actions:    map[int64]*action{},
 		nextAction: 1,
 		rateLimit:  3600,
@@ -72,6 +75,25 @@ func (s *Server) AddServer(name string, id int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.servers[name] = id
+}
+
+// SetPublicNet sets which public primary addresses a server has. Without it a server has both.
+func (s *Server) SetPublicNet(id int64, ipv4, ipv6 bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publicNet[id] = [2]bool{ipv4, ipv6}
+}
+
+// hasPublic reports whether a server has a public primary address of the given family ("ipv4" or "ipv6").
+func (s *Server) hasPublic(id int64, family string) bool {
+	publicNet, ok := s.publicNet[id]
+	if !ok {
+		return true
+	}
+	if family == "ipv6" {
+		return publicNet[1]
+	}
+	return publicNet[0]
 }
 
 // AddFloatingIP adds a Floating IP. server 0 means unassigned. Like the real API, an IPv6 Floating IP is a network
@@ -213,6 +235,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.getAction(w, parts[1])
 	case r.Method == http.MethodGet && path == "/servers":
 		s.listServers(w, r)
+	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "servers":
+		s.getServer(w, parts[1])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "not implemented in the mock: "+r.Method+" "+path)
 	}
@@ -259,7 +283,8 @@ func (s *Server) assign(w http.ResponseWriter, r *http.Request, idText string) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_input", "invalid input in field 'server'")
 		return
 	}
-	if !slices.ContainsFunc(s.ips, func(f *FloatingIP) bool { return f.ID == id }) {
+	at := slices.IndexFunc(s.ips, func(f *FloatingIP) bool { return f.ID == id })
+	if at < 0 {
 		writeError(w, http.StatusNotFound, "not_found", "floating IP not found")
 		return
 	}
@@ -269,6 +294,12 @@ func (s *Server) assign(w http.ResponseWriter, r *http.Request, idText string) {
 	}
 	if !known {
 		writeError(w, http.StatusNotFound, "not_found", "server not found")
+		return
+	}
+	if !s.hasPublic(body.Server, s.ips[at].Type) {
+		// What the real API answers for an IPv6 Floating IP and a server without a primary IPv6 address.
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_error",
+			"cannot assign Floating IP because Server has no public network interface")
 		return
 	}
 	if s.failAssign > 0 {
@@ -323,12 +354,40 @@ func (s *Server) listServers(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(names)
 	list := []map[string]any{}
 	for _, n := range names {
-		list = append(list, map[string]any{"id": s.servers[n], "name": n, "status": "running"})
+		list = append(list, s.serverJSON(n))
 	}
 	page, perPage := pageParams(r)
 	start := min((page-1)*perPage, len(list))
 	end := min(start+perPage, len(list))
 	writeJSON(w, http.StatusOK, map[string]any{"servers": list[start:end], "meta": paginationMeta(page, perPage, len(list))})
+}
+
+func (s *Server) getServer(w http.ResponseWriter, idText string) {
+	id, _ := strconv.ParseInt(idText, 10, 64)
+	for name, serverID := range s.servers {
+		if serverID == id {
+			writeJSON(w, http.StatusOK, map[string]any{"server": s.serverJSON(name)})
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", "server not found")
+}
+
+// serverJSON renders a server. Its primary addresses are made up from documentation ranges and the server ID.
+func (s *Server) serverJSON(name string) map[string]any {
+	id := s.servers[name]
+	publicNet := map[string]any{"ipv4": nil, "ipv6": nil, "floating_ips": []int64{}, "firewalls": []any{}}
+	if s.hasPublic(id, "ipv4") {
+		publicNet["ipv4"] = map[string]any{
+			"id": id, "ip": "198.51.100." + strconv.FormatInt(id%250+1, 10), "blocked": false, "dns_ptr": name + ".example.com",
+		}
+	}
+	if s.hasPublic(id, "ipv6") {
+		publicNet["ipv6"] = map[string]any{
+			"id": id, "ip": "2001:db8:" + strconv.FormatInt(id%65000+1, 16) + "::/64", "blocked": false, "dns_ptr": []any{},
+		}
+	}
+	return map[string]any{"id": id, "name": name, "status": "running", "public_net": publicNet}
 }
 
 func actionJSON(a *action) map[string]any {
