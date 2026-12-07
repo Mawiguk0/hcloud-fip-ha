@@ -90,6 +90,8 @@ one.
 | Unhealthy after / healthy after | 3 / 5 checks | Hysteresis |
 | Reconcile interval | 30 s | One API request per reconcile, for the whole group |
 | Retry backoff after API errors | 0.25 s, doubling up to 10 s | |
+| Hetzner API: lookup plus connect, and TLS handshake, of a new connection | 3 s each | not configurable |
+| Hetzner API: request timeout | 10 s | not configurable |
 | Retry backoff while mapping the node to its server at startup | 1 s, doubling up to 10 s | |
 | Handover wait on SIGTERM | 10 s | |
 
@@ -198,7 +200,8 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - Detecting a broken public path of the leader (see requirements, "Known limits").
 - Whether to offer optional management of the IP addresses on the node interface (needs `hostNetwork` and
   `NET_ADMIN`, so not in the default).
-- Measurements still missing: a Hetzner API outage; a third candidate.
+- `AssignmentFailed` does not tell an invalid token from an unreachable API other than by its message. A reason
+  or a metric label of its own would let an alert name the cause.
 - The client for the Node watch and the events still stays on a dead API server for up to 45 seconds. That delays
   the reaction to a cordon and the events, not a failover. `HTTP2_READ_IDLE_TIMEOUT_SECONDS` and
   `HTTP2_PING_TIMEOUT_SECONDS` (via `extraEnv`) shorten it for the whole process; untested.
@@ -225,10 +228,13 @@ with a reference to the test, the measurement or the pull request.
 
 ### For `0.1.0-beta.1`: the feature set is complete and the interfaces are frozen
 
-- [ ] Measured on real servers: an outage of the Hetzner API or an invalid token while a failover is due. The new
-      leader reports `AssignmentFailed`, retries, and assigns the IPs once the API works again.
-- [ ] Measured on real servers: three candidates. Planned handover and a hard failure; exactly one standby takes
-      over, and nothing flaps.
+- [x] Measured on real servers: an outage of the Hetzner API or an invalid token while a failover is due. The new
+      leader reports `AssignmentFailed`, retries, and assigns the IPs once the API works again. Both done with
+      `0.1.0-alpha.6`, see [operation.md](operation.md#measured-on-real-servers).
+- [x] Measured on real servers: three candidates. Planned handover and a hard failure; exactly one standby takes
+      over, and nothing flaps. Done with `0.1.0-alpha.6`.
+- [ ] A hard failure measured again with the short connect timeout and the DNS options of the chart: the run with
+      three candidates lost 10 seconds on the first request to Hetzner.
 - [x] An end-to-end test with several control-plane nodes in which an API server dies together with the holder
       (the class of problem that cost a minute in `0.1.0-alpha.2`): `make e2e-ha`, see [Testing](#testing).
 - [ ] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only

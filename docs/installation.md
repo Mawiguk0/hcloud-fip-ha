@@ -25,7 +25,7 @@ kubectl -n kube-system create secret generic hcloud-fip-ha --from-file=token=/pa
 
 With GitOps, create the Secret with your secret management (External Secrets, Sealed Secrets, SOPS, ...) and refer to
 it with `token.existingSecret`. The agent reads the file for every request, so a rotated token is picked up without a
-restart once the kubelet has updated the mounted Secret.
+restart once the kubelet has updated the mounted Secret, which took 15 to 40 seconds in a test.
 
 ## 3. Install the chart
 
