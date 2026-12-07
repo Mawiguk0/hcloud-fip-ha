@@ -210,4 +210,35 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
   would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
-- Leaving alpha: needs the measurements above and some weeks of real operation.
+
+## Leaving alpha
+
+The steps are `0.1.0-alpha.N`, then `0.1.0-beta.N`, then `0.1.0`. A criterion counts as met when it is ticked here
+with a reference to the test, the measurement or the pull request.
+
+### For `0.1.0-beta.1`: the feature set is complete and the interfaces are frozen
+
+- [ ] Measured on real servers: an outage of the Hetzner API or an invalid token while a failover is due. The new
+      leader reports `AssignmentFailed`, retries, and assigns the IPs once the API works again.
+- [ ] Measured on real servers: three candidates. Planned handover and a hard failure; exactly one standby takes
+      over, and nothing flaps.
+- [ ] An end-to-end test with several control-plane nodes in which an API server dies together with the holder
+      (the class of problem that cost a minute in `0.1.0-alpha.2`). Today only a unit test covers it.
+- [ ] Flags, chart values, metric names and event reasons are reviewed once. From the beta on they change only
+      with a note in the release notes.
+- [ ] Every variant the docs mark as "not tried" is either tried or kept on purpose with that mark.
+
+### For `0.1.0`: the first release without the alpha or beta notice
+
+- [ ] About four weeks of operation of a beta on real servers without a new bug in the leader election or the
+      assignment, with at least one hard failure of the holder in that time, unplanned or triggered on purpose.
+- [ ] A rollout from the beta to the release candidate that behaves as documented.
+- [ ] Welcome, not required: a second deployment. All experience so far comes from one cluster.
+
+### Not criteria
+
+These stay documented limits and do not hold up a release:
+
+- the 3 to 5 seconds a hard failure takes longer when the standby's API connection ended at the dying API server,
+- a rollout that moves the IPs twice,
+- a broken public path of the leader that the local health check does not see.

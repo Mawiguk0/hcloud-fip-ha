@@ -8,7 +8,7 @@ GOLANGCI_LINT := bin/tools/$(GOLANGCI_LINT_VERSION)/golangci-lint
 IMAGE ?= hcloud-fip-ha:dev
 CHART := charts/hcloud-fip-ha
 
-.PHONY: build test lint fmt image chart-lint e2e
+.PHONY: build test lint fmt image chart-lint e2e e2e-ha
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/hcloud-fip-ha ./cmd/hcloud-fip-ha
 
@@ -39,3 +39,7 @@ chart-lint:
 # End-to-end test in kind against a mock of the Hetzner Cloud API. Needs docker, kind, kubectl, helm and jq.
 e2e:
 	test/e2e/run.sh
+
+# The same with three control-plane nodes: an API server dies together with the holder of the Floating IPs.
+e2e-ha:
+	test/e2e/run-ha.sh
