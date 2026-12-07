@@ -60,6 +60,7 @@ Events are attached to the Lease:
 | Holder node dies (power, kernel, network) | Its lease is not renewed; after the lease duration (6 s) another healthy candidate takes the lease and the IPs | lease duration + up to one retry period + Hetzner reroute |
 | Ingress on the holder stops answering | The health check fails 3 times (3 s), the holder releases the lease, another candidate takes over right away | about 3 to 4 s + Hetzner reroute |
 | Holder is drained, cordoned, or its agent is stopped | Lease released at once, another candidate takes over | about 1 to 2 s + Hetzner reroute |
+| Holder dies, and a DNS pod of the cluster ran on it | The new leader has to resolve the name of the Hetzner API, and the dead DNS pod stays in the Service until its node counts as not ready. A lookup that hits it gets no answer; the agent repeats it after 1 s (`dnsConfig` of the chart) and gives up a connection attempt after 3 s | as for a dead node, plus up to a few seconds |
 | Holder dies and was a control-plane node | As above. An agent whose API connection ended at the dead API server first runs into the request timeout (half the renew deadline, 2 s), opens a new connection, and then waits a full lease duration from the first answer it gets | as above, plus about 3 to 5 s |
 | Holder cannot reach the Kubernetes API, but is otherwise fine | It cannot renew and stops acting after the renew deadline (4 s); another candidate takes over after the lease duration | as for a dead node |
 | Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
@@ -102,8 +103,8 @@ What this says:
 - IPv4 and IPv6 of one group switch up to a few seconds apart, although they are assigned in parallel. Which one
   comes first changes from run to run.
 - When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
-  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and about 20 s
-  measured in the worst case (see the third run below). `leaseDuration: 4s` shortens it, see
+  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and 20 to 27 s
+  measured (see the later runs below). `leaseDuration: 4s` shortens it, see
   [Tuning the failover time](#tuning-the-failover-time).
 - A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
   poll half as often. The rate limit was never a concern.
@@ -169,7 +170,35 @@ pod had to be restarted. The agent pod that replaced the old leader could not st
 maps its node by name through the API, and came back 41 seconds after the block was lifted; later versions retry
 at least every 10 seconds.
 
-Not measured yet: an invalid token, more than two candidates.
+The same test again with `0.1.0-alpha.6`: the gauge `hcloud_fip_ha_floating_ips` kept its value, the alert
+`FloatingIPReconcileFailing` was pending 30 seconds after the handover and fired 3 minutes later, the new leader
+had the IPs 8 seconds after the block was lifted, and the replacement pod was ready after 17 seconds.
+
+**An invalid token** (`0.1.0-alpha.6`, changed in the secret store and rolled back two minutes later): the leader
+reported `AssignmentFailed` with `unauthorized` once, and so did the new leader after a planned handover. The IPs
+stayed on the old holder, with no gap from outside. 33 seconds after the rollback the leader had assigned the
+IPs, without a restart. Most of that time is the kubelet: a changed Secret reached the mounted file after 15 to 40
+seconds.
+
+**Three candidates** (`0.1.0-alpha.6`):
+
+| Scenario | New leader after | `FloatingIPsAssigned` (after the new leader started) | Gap seen from outside |
+|---|---|---|---|
+| `kubectl cordon` of the holder | 1.2 s | 7 s | IPv4 1.6 s, IPv6 1.6 s |
+| Agent pod of the holder deleted (SIGTERM) | 0.9 s | 7 s | IPv4 1.6 s, IPv6 0.6 s |
+| One Floating IP assigned to another candidate by hand | no change | moved back after 6 s (`DriftCorrected`) | not recorded |
+| Holder powered off (a control-plane node) | 6.6 s | 20.2 s | IPv4 27.2 s, IPv6 24.6 s |
+
+- Exactly one standby took over each time; the other one logged nothing but its health checks.
+- In the power-off, one standby had its lease connection on the API server that died. It lost one request (2 s)
+  and was back on another API server; the other standby took the lease after 6.6 seconds.
+- **The power-off still took 25 to 27 seconds, because the new leader lost 10 seconds on its first request to
+  Hetzner.** It had no connection to the API yet, and the request ended in "request canceled while waiting for
+  connection". The likely cause: one of the two DNS pods of the cluster ran on the dead node and stayed in the
+  Service for another minute, and the lookup of the API's name waited for it. Versions after `0.1.0-alpha.6` give
+  up a lookup or connect after 3 seconds, and the chart sets DNS options that make a lookup without an answer
+  cheap (`dnsConfig`). Without those 10 seconds this run would have taken 15 to 17 seconds; that has not been
+  measured.
 
 ### Restarting the ingress on the holder
 
@@ -266,8 +295,9 @@ the severity `warning` for that reason (`metrics.prometheusRule.failoverSeverity
 The message of the event has the error from the Hetzner API.
 
 - `unauthorized`: the token is wrong, was revoked, or belongs to another project. Update the Secret; no restart
-  needed. If a secret operator (External Secrets, ...) owns the Secret, change the token in its source: the operator
-  overwrites a manual edit of the Secret within seconds.
+  needed, but the kubelet needs up to a minute to bring a changed Secret to the pod. If a secret operator (External
+  Secrets, ...) owns the Secret, change the token in its source: the operator overwrites a manual edit of the Secret
+  within seconds.
 - `locked` / `conflict`: another action is running on the IP or the server. Goes away on its own.
 - `rate_limit_exceeded`: the project has used up its 3600 requests per hour. Find the tool that uses them
   (`hcloud_fip_ha_api_requests_total` shows the share of this one).

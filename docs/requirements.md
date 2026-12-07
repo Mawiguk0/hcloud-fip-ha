@@ -79,7 +79,9 @@ and the ingress itself.
   - Ingress on the holder fails: detection (3 s) plus Hetzner. Measured: about 10 seconds.
   - Hard failure of the holder: lease duration (default 6 s) plus up to one retry period plus Hetzner, so about 11
     to 16 seconds. If the standby's connection to the Kubernetes API ended at an API server that died with the
-    holder, 3 to 5 seconds more; measured in that case: about 20 seconds.
+    holder, 3 to 5 seconds more; measured in that case: about 20 seconds. One run took 25 to 27 seconds because
+    the new leader lost 10 seconds connecting to the Hetzner API, most likely in the name lookup; since then the
+    agent gives up a lookup or connect after 3 seconds.
   - Under 10 seconds for a hard failure would need a lease so short that a briefly slow Kubernetes API causes
     failovers of its own. That is not a default of this project.
 - **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the

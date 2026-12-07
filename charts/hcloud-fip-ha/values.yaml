@@ -83,6 +83,20 @@ affinity: {}
 #     effect: NoSchedule
 tolerations: []
 
+# DNS settings of the agent pod. The only name the agent resolves is the Hetzner API, and a new leader has to
+# resolve it right after a failover, possibly while a DNS pod that died with the old holder is still in the
+# Service. The defaults make that fast: ndots 1 asks for the name as it is instead of trying the cluster search
+# domains first, and a query that gets no answer is repeated after 1 second instead of 5. Set to {} for the
+# defaults of the cluster.
+dnsConfig:
+  options:
+    - name: ndots
+      value: "1"
+    - name: timeout
+      value: "1"
+    - name: attempts
+      value: "3"
+
 # A priority class protects the agent against preemption. Keep it below system-cluster-critical if you rely on
 # graceful node shutdown: the agent should be stopped before the ingress, see docs/prerequisites.md.
 priorityClassName: ""
