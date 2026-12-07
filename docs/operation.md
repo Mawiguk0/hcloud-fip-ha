@@ -71,7 +71,7 @@ Events are attached to the Lease:
 
 "Hetzner reroute" is the time between the assign request and the traffic arriving at the new server. Hetzner does
 not document it; see the measurements below. The `hcloud_fip_ha_assignment_duration_seconds` histogram shows how long
-the API action takes in your project.
+the API action takes in your project. The traffic usually switches a little before the action reports success.
 
 Connections that are open to the old holder break on any failover. Clients have to reconnect.
 
@@ -91,13 +91,16 @@ run per scenario, not a statistic.
 
 What this says:
 
-- Hetzner needs 4 to 6 seconds to carry out an assignment (up to 8 in a later run). That is a large part of every
+- Hetzner needs 4 to 6 seconds to carry out an assignment (3 to 13 in later runs). That is a large part of every
   failover, and nothing in this tool can shorten it.
 - Planned handovers cost about one failed request, not those 4 to 6 seconds: the IPs are configured on every
   candidate, so the old holder keeps serving until Hetzner sends the traffic elsewhere.
 - "Action finished" is not "traffic switched". The traffic arrived at the new server between a moment before the
-  action finished and about 3 seconds after it. IPv4 and IPv6 of one group switch up to a few seconds apart, although
-  they are assigned in parallel.
+  action finished and about 3 seconds after it; in later runs it was always 1 to 3 seconds before. So the time of
+  the `FloatingIPsAssigned` event and of the log line "took over Floating IPs" is roughly an upper bound for the
+  switch, not the switch itself. Keep that in mind when you compare it with what a probe from outside shows.
+- IPv4 and IPv6 of one group switch up to a few seconds apart, although they are assigned in parallel. Which one
+  comes first changes from run to run.
 - When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
   is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and about 20 s
   measured in the worst case (see the third run below). That is above the target of 10 seconds (G-2).
@@ -141,6 +144,21 @@ A third run with `0.1.0-alpha.4` on the same cluster, probes every 0.25 s:
 - Hetzner took up to 8 seconds for an assignment in this run, more than the 4 to 6 seconds of the first one.
 - The rollout to this version again moved the IPs twice. The outgoing leader reported `AssignmentInterrupted`, and
   the new leader assigned both IPs 6 seconds later.
+
+A fourth run with `0.1.0-alpha.5` on the same cluster, probes every 0.3 s:
+
+| Scenario | New leader after | `FloatingIPsAssigned` (after the new leader started) | Gap seen from outside |
+|---|---|---|---|
+| Rollout of the agents, standby replaced first: one move | 2 s | not recorded | IPv4 1.6 s, IPv6 none |
+| `kubectl cordon` of the holder | 1 s | 6 s | IPv4 3.6 s, IPv6 1.9 s |
+| Agent pod of the holder deleted (SIGTERM) | 1.9 s | 9.5 s | IPv4 none, IPv6 0.6 s |
+| Agent of the holder frozen (`SIGSTOP`) for 18 s, then resumed | 7.2 s | 9.9 s | IPv4 1.6 s, IPv6 1.0 s |
+
+- Over these runs the `hcloud_fip_ha_assignment_duration_seconds` histogram showed six assignments between 3 and
+  13 seconds: one up to 5 s, three between 5 and 8 s, two between 8 and 13 s.
+- In the freeze scenario IPv4 answered from the new holder 6.9 s and IPv6 8.5 s after it had become leader; the
+  action reported success at 9.9 s.
+- This rollout moved the IPs only once, because the DaemonSet happened to replace the standby first.
 
 Not measured yet: an outage of the Hetzner API, an invalid token, more than two candidates.
 
