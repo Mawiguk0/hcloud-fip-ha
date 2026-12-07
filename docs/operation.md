@@ -103,8 +103,8 @@ What this says:
   comes first changes from run to run.
 - When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
   is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and about 20 s
-  measured in the worst case (see the third run below). That is above the target of 10 seconds (G-2).
-  `leaseDuration: 4s` brings it closer, see [Tuning the failover time](#tuning-the-failover-time).
+  measured in the worst case (see the third run below). `leaseDuration: 4s` shortens it, see
+  [Tuning the failover time](#tuning-the-failover-time).
 - A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
   poll half as often. The rate limit was never a concern.
 
@@ -134,10 +134,10 @@ A third run with `0.1.0-alpha.4` on the same cluster, probes every 0.25 s:
 | Agent of the holder frozen (`SIGSTOP`) for 18 s, then resumed | 8.7 s | not recorded | IPv4 none, IPv6 0.6 s |
 | Holder powered off; it was a control-plane node, and the standby's lease connection ended at its API server | 11.7 s | 19.6 s | IPv4 18.7 s, IPv6 20.1 s |
 
-- **Powering off the holder now costs about 20 seconds in the worst case, down from 56 to 58.** That is still twice
-  the target of 10 seconds (G-2). The parts: the standby's first request to the dead API server times out after
-  2 s, the new connection shows it a renewal it had not seen yet, and from then on it waits the full lease duration
-  (6 s) plus up to one retry period. That makes about 12 s until the lease, and Hetzner needed another 8 s here.
+- **Powering off the holder now costs about 20 seconds in the worst case, down from 56 to 58.** The parts: the
+  standby's first request to the dead API server times out after 2 s, the new connection shows it a renewal it had not
+  seen yet, and from then on it waits the full lease duration (6 s) plus up to one retry period. That makes about 12 s
+  until the lease, and Hetzner needed another 8 s here.
 - A standby whose connection ends at a living API server skips the first part and takes the lease after 7 to 9 s,
   as in the freeze scenario. A power-off in that situation has not been measured.
 - After the freeze the old holder reported `LeadershipUnconfirmed` once, moved nothing and was not restarted.

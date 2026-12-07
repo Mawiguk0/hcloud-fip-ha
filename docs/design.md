@@ -199,8 +199,14 @@ test/e2e/                kind-based tests with the Hetzner API mock
   `HTTP2_PING_TIMEOUT_SECONDS` (via `extraEnv`) shorten it for the whole process; untested.
 - The end-to-end test has no API server on the node it freezes, so it cannot see this class of problem.
 - G-2: with the defaults a powered-off holder cost about 20 s in the worst case measured (12 s until the lease,
-  8 s Hetzner). Ideas not evaluated yet: a shorter lease, a shorter request timeout for the lease client, and not
-  starting the full lease duration again after a reconnect (that part is client-go's leader election).
+  8 s Hetzner). The 3 to 5 s that the worst case adds are left alone for now: they only occur when the standby's
+  API connection ended at the dying API server, and removing them means changing the leader election, where the
+  two serious bugs so far were found. Ideas, none evaluated:
+  - Renew the lease through the API server on the agent's own node. Only possible where the candidates are
+    control-plane nodes, and a restart of the API server on the holder would then cause a failover.
+  - A shorter request timeout for the lease client, or not starting the full lease duration again after a reconnect
+    (that part is client-go's leader election).
+  - A shorter lease. It makes failovers more likely when the Kubernetes API is slow for a moment.
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
   would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
