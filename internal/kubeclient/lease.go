@@ -59,3 +59,6 @@ func (c *closeOnError) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return resp, err
 }
+
+// WrappedRoundTripper lets client-go reach the transport underneath, for example to cancel a request.
+func (c *closeOnError) WrappedRoundTripper() http.RoundTripper { return c.next }

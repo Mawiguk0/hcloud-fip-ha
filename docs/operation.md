@@ -41,8 +41,8 @@ Events are attached to the Lease:
   seconds, plus the time Hetzner needs to reroute. The IPs do not move back after `kubectl uncordon`.
 - **Move the IPs by hand:** cordon the current holder, wait for the lease to move, uncordon. If a cordon has side
   effects in your cluster (some operators move their workloads off an unschedulable node, CloudNativePG switches
-  over a database primary, for example), delete the agent pod of the holder instead: it hands over on SIGTERM. Do not use
-  `hcloud floating-ip assign` for this: the leader corrects that as drift at its next reconcile.
+  over a database primary, for example), delete the agent pod of the holder instead: it hands over on SIGTERM. Do
+  not use `hcloud floating-ip assign` for this: the leader corrects that as drift at its next reconcile.
 - **Choose the target:** not possible directly; the first healthy candidate that sees the free lease wins. Cordon the
   candidates you do not want for a moment.
 - **Pause `hcloud-fip-ha`:** uninstall the release or point its `nodeSelector` at a label no node has. The IPs stay
@@ -60,7 +60,7 @@ Events are attached to the Lease:
 | Holder node dies (power, kernel, network) | Its lease is not renewed; after the lease duration (6 s) another healthy candidate takes the lease and the IPs | lease duration + up to one retry period + Hetzner reroute |
 | Ingress on the holder stops answering | The health check fails 3 times (3 s), the holder releases the lease, another candidate takes over right away | about 3 to 4 s + Hetzner reroute |
 | Holder is drained, cordoned, or its agent is stopped | Lease released at once, another candidate takes over | about 1 to 2 s + Hetzner reroute |
-| Holder dies and was a control-plane node | As above. An agent whose API connection ended at the dead API server opens a new one after the first failed request | as above, plus one or two retry periods |
+| Holder dies and was a control-plane node | As above. An agent whose API connection ended at the dead API server first runs into the request timeout (half the renew deadline, 2 s), opens a new connection, and then waits a full lease duration from the first answer it gets | as above, plus about 3 to 5 s |
 | Holder cannot reach the Kubernetes API, but is otherwise fine | It cannot renew and stops acting after the renew deadline (4 s); another candidate takes over after the lease duration | as for a dead node |
 | Holder process or VM freezes and wakes up later | Another candidate took over in the meantime. The old holder does not take the IPs back: before it moves anything it checks that its lease is fresh and still its own (`LeadershipUnconfirmed`) | as for a dead node |
 | Kubernetes API down for everybody | No leader election, so no failover. Nobody assigns anything; the IPs stay where they are | none, as long as the holder keeps serving |
@@ -91,16 +91,17 @@ run per scenario, not a statistic.
 
 What this says:
 
-- Hetzner needs 4 to 6 seconds to carry out an assignment. That is the largest part of every failover, and nothing
-  in this tool can shorten it.
+- Hetzner needs 4 to 6 seconds to carry out an assignment (up to 8 in a later run). That is a large part of every
+  failover, and nothing in this tool can shorten it.
 - Planned handovers cost about one failed request, not those 4 to 6 seconds: the IPs are configured on every
   candidate, so the old holder keeps serving until Hetzner sends the traffic elsewhere.
 - "Action finished" is not "traffic switched". The traffic arrived at the new server between a moment before the
   action finished and about 3 seconds after it. IPv4 and IPv6 of one group switch up to a few seconds apart, although
   they are assigned in parallel.
 - When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
-  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s. That is above the target of 10
-  seconds (G-2). `leaseDuration: 4s` brings it closer, see [Tuning the failover time](#tuning-the-failover-time).
+  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and about 20 s
+  measured in the worst case (see the third run below). That is above the target of 10 seconds (G-2).
+  `leaseDuration: 4s` brings it closer, see [Tuning the failover time](#tuning-the-failover-time).
 - A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
   poll half as often. The rate limit was never a concern.
 
@@ -119,8 +120,27 @@ point.
 took the lease only after 52 seconds, and the IPs were unreachable for 56 to 58 seconds. The standby's connection
 to the Kubernetes API happened to end at the API server on the dead node, and it kept retrying on that connection
 until client-go's HTTP/2 health check closed it after 45 seconds. Since `0.1.0-alpha.4` the client for the lease
-drops its connections after a failed request and reaches another API server at the next attempt. The expected time
-is then the 7 s + 5 s from above; this has not been measured again yet.
+drops its connections after a failed request and reaches another API server at the next attempt.
+
+A third run with `0.1.0-alpha.4` on the same cluster, probes every 0.25 s:
+
+| Scenario | New leader after | IPs assigned (after the event that started it) | Gap seen from outside |
+|---|---|---|---|
+| Agent pod of the holder deleted (SIGTERM) | 0.5 s | 5 s | none |
+| `kubectl cordon` of the holder | 0.9 s | 8 s | IPv4 1.6 s, IPv6 1.6 s |
+| Agent of the holder frozen (`SIGSTOP`) for 18 s, then resumed | 8.7 s | not recorded | IPv4 none, IPv6 0.6 s |
+| Holder powered off; it was a control-plane node, and the standby's lease connection ended at its API server | 11.7 s | 19.6 s | IPv4 18.7 s, IPv6 20.1 s |
+
+- **Powering off the holder now costs about 20 seconds in the worst case, down from 56 to 58.** That is still twice
+  the target of 10 seconds (G-2). The parts: the standby's first request to the dead API server times out after
+  2 s, the new connection shows it a renewal it had not seen yet, and from then on it waits the full lease duration
+  (6 s) plus up to one retry period. That makes about 12 s until the lease, and Hetzner needed another 8 s here.
+- A standby whose connection ends at a living API server skips the first part and takes the lease after 7 to 9 s,
+  as in the freeze scenario. A power-off in that situation has not been measured.
+- After the freeze the old holder reported `LeadershipUnconfirmed` once, moved nothing and was not restarted.
+- Hetzner took up to 8 seconds for an assignment in this run, more than the 4 to 6 seconds of the first one.
+- The rollout to this version again moved the IPs twice. The outgoing leader reported `AssignmentInterrupted`, and
+  the new leader assigned both IPs 6 seconds later.
 
 Not measured yet: an outage of the Hetzner API, an invalid token, more than two candidates.
 

@@ -72,8 +72,8 @@ and the ingress itself.
 - **NFR-1 Failover times.** Planned handover: about 1 second plus the time Hetzner needs to reroute the IP. Hard
   failure: lease duration plus the time Hetzner needs to reroute. Default lease duration about 6 seconds, so under 10
   seconds overall. The reroute time of Hetzner is not documented. First measurements
-  ([operation.md](operation.md#measured-on-real-servers)): Hetzner needs 4 to 6 seconds per assignment, so a hard
-  failure takes about 10 to 12 seconds with the defaults. The target of G-2 is not met yet.
+  ([operation.md](operation.md#measured-on-real-servers)): Hetzner needs 4 to 8 seconds per assignment, and a
+  powered-off holder cost about 20 seconds in the worst case measured so far. The target of G-2 is not met yet.
 - **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the
   project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
   not call the API.
