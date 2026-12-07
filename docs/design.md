@@ -92,8 +92,8 @@ one.
 | Retry backoff after API errors | 0.25 s, doubling up to 10 s | |
 | Handover wait on SIGTERM | 10 s | |
 
-Expected failover: hard failure ≈ 6 to 8 s + Hetzner; planned ≈ 1 to 2 s + Hetzner. First measurements put Hetzner
-at 4 to 6 s per assignment, see [operation.md](operation.md#measured-on-real-servers).
+Expected failover: hard failure ≈ 6 to 8 s + Hetzner; planned ≈ 1 to 2 s + Hetzner. Measurements put Hetzner
+at 3 to 13 s per assignment, mostly 4 to 8, see [operation.md](operation.md#measured-on-real-servers).
 
 ## Hetzner API usage
 
@@ -103,7 +103,7 @@ at 4 to 6 s per assignment, see [operation.md](operation.md#measured-on-real-ser
 - Find the own server: from an annotation or `spec.providerID` without a request, otherwise `GET /servers?name=`,
   once at startup.
 - Assign: `POST /floating_ips/{id}/actions/assign`, then poll the action every 500 ms until it is finished
-  (Hetzner needs 4 to 6 seconds, so about 10 requests per IP). Several
+  (Hetzner mostly needs 4 to 8 seconds, so 10 to 20 requests per IP). Several
   IPs are assigned in parallel.
 - Handover on shutdown: the old leader polls `GET /floating_ips` once per second until the IPs are listed on another
   server, for at most the handover timeout. That is when the new leader's request has been accepted, a few seconds
