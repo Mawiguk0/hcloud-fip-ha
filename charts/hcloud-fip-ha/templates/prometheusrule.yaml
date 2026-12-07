@@ -38,7 +38,17 @@ spec:
             severity: critical
           annotations:
             summary: The leader cannot assign all Floating IPs to its server.
-            description: See the logs of the leader and the Events of the Lease. Typical causes are an invalid token or an outage of the Hetzner Cloud API.
+            description: See the logs of the leader and the Events of the Lease. The leader knows where the Floating IPs are and cannot move them; if it cannot reach the Hetzner Cloud API at all, FloatingIPReconcileFailing fires instead.
+        - alert: FloatingIPReconcileFailing
+          # The age of the leader's last reconcile that found or put all Floating IPs in place. A new leader starts
+          # with an old or empty value, hence "for".
+          expr: time() - max(hcloud_fip_ha_last_successful_reconcile_timestamp_seconds{job={{ $job | quote }}} and on (instance) hcloud_fip_ha_leader{job={{ $job | quote }}} == 1) > 120
+          for: 3m
+          labels:
+            severity: {{ .Values.metrics.prometheusRule.reconcileFailingSeverity }}
+          annotations:
+            summary: The leader has not completed a reconcile of the Floating IPs for several minutes.
+            description: The Floating IPs stay where they are, but a failover would not work. Typical causes are an invalid token, an outage of the Hetzner Cloud API, or a selector that matches no Floating IP. See the logs of the leader and the Events of the Lease.
         - alert: FloatingIPNoStandby
           expr: (sum(hcloud_fip_ha_eligible{job={{ $job | quote }}}) or vector(0)) < 2
           for: 15m

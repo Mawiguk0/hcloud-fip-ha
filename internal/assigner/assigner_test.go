@@ -44,6 +44,7 @@ type testMetrics struct {
 
 func (m *testMetrics) Assignment(time.Duration, error) {}
 func (m *testMetrics) Reconcile(int, int, error)       {}
+func (m *testMetrics) ReconcileFailed()                {}
 func (m *testMetrics) Failover() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

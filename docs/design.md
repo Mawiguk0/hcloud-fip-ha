@@ -90,6 +90,7 @@ one.
 | Unhealthy after / healthy after | 3 / 5 checks | Hysteresis |
 | Reconcile interval | 30 s | One API request per reconcile, for the whole group |
 | Retry backoff after API errors | 0.25 s, doubling up to 10 s | |
+| Retry backoff while mapping the node to its server at startup | 1 s, doubling up to 10 s | |
 | Handover wait on SIGTERM | 10 s | |
 
 Expected failover: hard failure ≈ 6 to 8 s + Hetzner; planned ≈ 1 to 2 s + Hetzner. Measurements put Hetzner

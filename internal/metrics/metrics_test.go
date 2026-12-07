@@ -58,6 +58,19 @@ func TestMetrics(t *testing.T) {
 		t.Error("timestamps not set")
 	}
 
+	// A reconcile that could not list the Floating IPs counts as an error and leaves the gauges alone.
+	m.SetLeader(true)
+	m.Reconcile(2, 1, errors.New("failed"))
+	before := testutil.ToFloat64(m.reconciles.WithLabelValues("error"))
+	m.ReconcileFailed()
+	if testutil.ToFloat64(m.floatingIPs) != 2 || testutil.ToFloat64(m.misassigned) != 1 {
+		t.Error("a failed list changed the gauges of the leader")
+	}
+	if got := testutil.ToFloat64(m.reconciles.WithLabelValues("error")); got != before+1 {
+		t.Errorf("a failed list was not counted as an error: %v -> %v", before, got)
+	}
+	m.SetLeader(false)
+
 	// The end of a term clears what only a leader knows.
 	m.SetLeader(true)
 	m.Reconcile(2, 2, errors.New("failed"))
