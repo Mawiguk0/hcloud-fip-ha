@@ -42,8 +42,9 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
 
 - **Any eligible node can carry the IPs.** One node holds them at a time (active/passive). Every other eligible node
   is a standby.
-- **Fast failover.** Target: under 10 seconds after a node fails hard. Not met yet: a powered-off node cost about 20
-  seconds in the worst case measured so far, of which Hetzner needed 8 to carry out the assignment.
+- **Failover as fast as Hetzner allows.** A node that fails hard costs about 10 to 20 seconds with the defaults: 6 to
+  8 seconds until another node holds the lease, the rest is Hetzner carrying out the assignment (3 to 13 seconds,
+  mostly 4 to 8). Measured in the worst case so far: about 20 seconds.
 - **Planned handover without downtime.** On drain, cordon, reboot or a rollout, the IPs move first and the old node
   stops serving afterwards.
 - **No flapping.** The IPs do not move back automatically, and a node has to be healthy for a while before it may
@@ -109,9 +110,9 @@ Details: [docs/design.md](docs/design.md).
 2. Core agent: lease, health gate, assignment, reconcile, graceful handover: done
 3. Container image, Helm chart, documentation for installation and operation: done, alpha releases only
 4. Measured failover times on real Hetzner Cloud servers, published in the docs: first measurements done, including a
-   power-off of the holder; open: a Hetzner API outage, a third candidate, and getting closer to the target
+   power-off of the holder; open: a Hetzner API outage and a third candidate
 5. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
-   network interface
+   network interface, a faster takeover of the lease when an API server dies together with the holder
 
 ## Contributing
 
