@@ -18,10 +18,10 @@ seconds when that node fails, and without noticeable downtime when the node is t
 > - Where it stands: a first deployment on real Hetzner Cloud servers found a bug that the tests in kind had missed
 >   (a leader that had been frozen took the IPs back; fixed after `0.1.0-alpha.1`), and gave
 >   [first measurements](docs/operation.md#measured-on-real-servers). Powering off the holder took almost a
->   minute in the first test because of a second bug; with `0.1.0-alpha.4` it took about 20 seconds in the worst
->   case, which is still twice the target. An outage of the
->   Hetzner API and more than two candidates are untested on real servers. Flags, chart values and metric names
->   may still change without notice.
+>   minute in the first test because of a second bug; since `0.1.0-alpha.4` it takes about 20 seconds in the worst
+>   case. An outage of the Hetzner API and more than two candidates are untested on real servers. Flags, chart
+>   values and metric names may still change without notice.
+> - What is missing for a beta and for `0.1.0`: see [Leaving alpha](docs/design.md#leaving-alpha).
 > - How it was built: the code was written with an AI coding assistant (Claude Code) from the requirements and
 >   design in `docs/`, and is being reviewed and operated by the maintainer. Read it before you give it a token for
 >   your Hetzner project.
@@ -111,7 +111,8 @@ Details: [docs/design.md](docs/design.md).
 3. Container image, Helm chart, documentation for installation and operation: done, alpha releases only
 4. Measured failover times on real Hetzner Cloud servers, published in the docs: first measurements done, including a
    power-off of the holder; open: a Hetzner API outage and a third candidate
-5. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
+5. Beta, then `0.1.0`: the criteria are in [Leaving alpha](docs/design.md#leaving-alpha)
+6. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
    network interface, a faster takeover of the lease when an API server dies together with the holder
 
 ## Contributing
