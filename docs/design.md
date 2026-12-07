@@ -193,11 +193,15 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - Detecting a broken public path of the leader (see requirements, "Known limits").
 - Whether to offer optional management of the IP addresses on the node interface (needs `hostNetwork` and
   `NET_ADMIN`, so not in the default).
-- Measuring a power-off of the holder again with the new lease client; a Hetzner API outage; a third candidate.
+- Measurements still missing: a Hetzner API outage; a third candidate.
 - The client for the Node watch and the events still stays on a dead API server for up to 45 seconds. That delays
   the reaction to a cordon and the events, not a failover. `HTTP2_READ_IDLE_TIMEOUT_SECONDS` and
   `HTTP2_PING_TIMEOUT_SECONDS` (via `extraEnv`) shorten it for the whole process; untested.
 - The end-to-end test has no API server on the node it freezes, so it cannot see this class of problem.
-- G-2: with the defaults a dead holder costs 10 to 12 s. A shorter lease gets closer; Hetzner's 4 to 6 s stay.
+- G-2: with the defaults a powered-off holder cost about 20 s in the worst case measured (12 s until the lease,
+  8 s Hetzner). Ideas not evaluated yet: a shorter lease, a shorter request timeout for the lease client, and not
+  starting the full lease duration again after a reconnect (that part is client-go's leader election).
+- A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
+  would need something outside the DaemonSet controller.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
 - Leaving alpha: needs the measurements above and some weeks of real operation.

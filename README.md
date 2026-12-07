@@ -17,8 +17,9 @@ seconds when that node fails, and without noticeable downtime when the node is t
 >   API.
 > - Where it stands: a first deployment on real Hetzner Cloud servers found a bug that the tests in kind had missed
 >   (a leader that had been frozen took the IPs back; fixed after `0.1.0-alpha.1`), and gave
->   [first measurements](docs/operation.md#measured-on-real-servers). Powering off the holder took 52 seconds in
->   the first test because of a second bug (fixed after `0.1.0-alpha.3`, not measured again yet). An outage of the
+>   [first measurements](docs/operation.md#measured-on-real-servers). Powering off the holder took almost a
+>   minute in the first test because of a second bug; with `0.1.0-alpha.4` it took about 20 seconds in the worst
+>   case, which is still twice the target. An outage of the
 >   Hetzner API and more than two candidates are untested on real servers. Flags, chart values and metric names
 >   may still change without notice.
 > - How it was built: the code was written with an AI coding assistant (Claude Code) from the requirements and
@@ -41,8 +42,8 @@ someone reassigns it by hand. Paying for several nodes does not help if the entr
 
 - **Any eligible node can carry the IPs.** One node holds them at a time (active/passive). Every other eligible node
   is a standby.
-- **Fast failover.** Target: under 10 seconds after a node fails hard. First measurements: 10 to 12 seconds with
-  the defaults, of which Hetzner needs 4 to 6 to carry out the assignment.
+- **Fast failover.** Target: under 10 seconds after a node fails hard. Not met yet: a powered-off node cost about 20
+  seconds in the worst case measured so far, of which Hetzner needs 4 to 8 to carry out the assignment.
 - **Planned handover without downtime.** On drain, cordon, reboot or a rollout, the IPs move first and the old node
   stops serving afterwards.
 - **No flapping.** The IPs do not move back automatically, and a node has to be healthy for a while before it may
@@ -107,8 +108,8 @@ Details: [docs/design.md](docs/design.md).
 1. Requirements and design: done
 2. Core agent: lease, health gate, assignment, reconcile, graceful handover: done
 3. Container image, Helm chart, documentation for installation and operation: done, alpha releases only
-4. Measured failover times on real Hetzner Cloud servers, published in the docs: first measurements done; powering off
-   the holder has to be measured again after a fix
+4. Measured failover times on real Hetzner Cloud servers, published in the docs: first measurements done, including a
+   power-off of the holder; open: a Hetzner API outage, a third candidate, and getting closer to the target
 5. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
    network interface
 
