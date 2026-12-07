@@ -3,8 +3,9 @@
 Read [prerequisites.md](prerequisites.md) first: the Floating IPs have to be configured on the nodes, and the ingress
 has to listen on them, before `hcloud-fip-ha` can do anything useful.
 
-> **Alpha / proof of concept.** `hcloud-fip-ha` is still being tested on real servers. Only pre-releases
-> (`0.x.y-alpha.n`) exist; pin the exact version, and expect flags and chart values to change.
+> **Beta.** Only pre-releases (`0.1.0-beta.n`) exist; pin the exact version. Flags and chart values are frozen:
+> they change only with a note in the release notes. Coming from an alpha version: see
+> [Upgrading from an alpha version](#upgrading-from-an-alpha-version).
 
 ## 1. Label the Floating IPs
 
@@ -38,8 +39,9 @@ token:
   existingSecret: hcloud-fip-ha
 
 # The readiness endpoint of your ingress on the node, see prerequisites.md.
-healthChecks:
-  - http://:9000/ping
+health:
+  checks:
+    - http://:9000/ping
 
 # The nodes that may carry the IPs: the same ones the ingress runs on.
 nodeSelector:
@@ -107,13 +109,31 @@ The chart sets command line flags. Every flag can also be given as an environmen
 | `--reconcile-interval` | `30s` | How often the leader checks the assignment (one API request each) |
 | `--handover-timeout` | `10s` | How long a leader that shuts down waits for a successor |
 | `--release-on-cordon` | `true` | Give up the lease while the node is cordoned |
-| `--ratelimit-reserve` | `300` | Reconcile less often below this number of remaining API requests |
+| `--rate-limit-reserve` | `300` | Reconcile less often below this number of remaining API requests |
+| `--check-address-families` | `true` | Stay out of the election while the server has no public primary address of an address family the group uses |
 | `--token-file` | `/var/run/secrets/hcloud/token` | File with the API token (`$HCLOUD_TOKEN` is used if it is set and no file is given) |
 | `--node-name` | `$NODE_NAME` | Name of the node |
 | `--host-ip` | `$HOST_IP` | Address of the node, for health checks without a host |
 | `--listen-address` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
 | `--log-level` | `info` | `debug`, `info`, `warn` or `error` |
 | `--log-format` | `json` | `json` or `text` |
+
+## Upgrading from an alpha version
+
+`0.1.0-beta.1` renamed two things. Nothing else changed in the interface.
+
+| Before | From `0.1.0-beta.1` |
+|---|---|
+| chart value `healthChecks` | `health.checks` |
+| flag `--ratelimit-reserve`, variable `FIP_HA_RATELIMIT_RESERVE` | `--rate-limit-reserve`, `FIP_HA_RATE_LIMIT_RESERVE` |
+
+- The chart refuses to render while `healthChecks` is still set, instead of installing agents without a health
+  check. Move the list to `health.checks` in the same change that raises the version.
+- The chart value `rateLimitReserve` keeps its name. The flag only matters if you set it yourself, through
+  `extraArgs` or `extraEnv`; an agent started with the old flag does not start.
+- New: an agent whose server has no public primary address of an address family the group uses stays out of the
+  election (event `MissingPublicAddress`, see [prerequisites.md](prerequisites.md)). Until now such a node could
+  take the lease and fail on part of the Floating IPs.
 
 ## Uninstall
 

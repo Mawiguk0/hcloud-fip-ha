@@ -70,6 +70,11 @@ func (c *countingClient) ServerIDByName(ctx context.Context, name string) (int64
 	return c.Client.ServerIDByName(ctx, name)
 }
 
+func (c *countingClient) ServerPublicNet(ctx context.Context, serverID int64) (hetzner.PublicNet, error) {
+	c.calls.Add(1)
+	return c.Client.ServerPublicNet(ctx, serverID)
+}
+
 // cluster is a fake Kubernetes API plus a fake Hetzner project with two Floating IPs.
 type cluster struct {
 	t       *testing.T
@@ -265,6 +270,7 @@ func (c *cluster) start(nodeName string, serverID int64, opts ...memberOption) *
 		RetryMax:             50 * time.Millisecond,
 		HandoverTimeout:      300 * time.Millisecond,
 		ReleaseOnCordon:      true,
+		CheckAddressFamilies: true,
 		Logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Metrics:              metrics.New("test"),
 	}
@@ -479,7 +485,8 @@ func TestLeaderThatLosesTheAPIServerIsReplaced(t *testing.T) {
 }
 
 func TestStandbyAndUnhealthyNodesDoNotCallTheHetznerAPI(t *testing.T) {
-	// NFR-2. The server ID comes from spec.providerID here, so not even the lookup is needed.
+	// NFR-2. The server ID comes from spec.providerID here, so not even the lookup is needed. What remains are
+	// the two requests of the address family check at startup.
 	c := newCluster(t)
 	c.start("node-1", 101)
 	eventually(t, "IPs on node-1", func() bool { return c.ipsOn(101) })
@@ -492,14 +499,62 @@ func TestStandbyAndUnhealthyNodesDoNotCallTheHetznerAPI(t *testing.T) {
 		cfg.Checks = []health.Check{failing}
 	})
 	eventually(t, "node-3 ready", unhealthy.agent.Ready)
+	eventually(t, "address families of node-2 and node-3 checked", func() bool {
+		return standby.client.calls.Load() == 2 && unhealthy.client.calls.Load() == 2
+	})
 
 	time.Sleep(300 * time.Millisecond)
-	if n := standby.client.calls.Load(); n != 0 {
-		t.Fatalf("the standby made %d Hetzner API calls", n)
+	if n := standby.client.calls.Load(); n != 2 {
+		t.Fatalf("the standby made %d Hetzner API calls, want the 2 of the startup check", n)
 	}
-	if n := unhealthy.client.calls.Load(); n != 0 {
-		t.Fatalf("the unhealthy node made %d Hetzner API calls", n)
+	if n := unhealthy.client.calls.Load(); n != 2 {
+		t.Fatalf("the unhealthy node made %d Hetzner API calls, want the 2 of the startup check", n)
 	}
+}
+
+func TestServerWithoutAPublicAddressOfTheGroupStaysOut(t *testing.T) {
+	// The group has an IPv4 and an IPv6 Floating IP, and Hetzner refuses the IPv6 one on node-1.
+	c := newCluster(t)
+	c.hetzner.SetPublicNet(101, hetzner.PublicNet{IPv4: true})
+	a := c.start("node-1", 101)
+	eventually(t, "node-1 ready", a.agent.Ready)
+	eventually(t, "MissingPublicAddress event", func() bool { return c.eventReasons()["MissingPublicAddress"] == 1 })
+	never(t, "node-1 takes the lease", 300*time.Millisecond, func() bool { return c.holder() != "" })
+	if gauge(t, a.metrics, "hcloud_fip_ha_eligible") != 0 {
+		t.Fatal("node-1 counts as eligible")
+	}
+	if got := a.agent.gate.reason(); !strings.Contains(got, "no public IPv6 address") {
+		t.Fatalf("reason = %q", got)
+	}
+
+	// A complete server takes the IPs, whatever joined first.
+	c.start("node-2", 102)
+	eventually(t, "IPs on node-2", func() bool { return c.ipsOn(102) })
+}
+
+func TestAddressFamilyCheckLooksOnlyAtFamiliesOfTheGroup(t *testing.T) {
+	c := newCluster(t)
+	c.hetzner.AddFloatingIP(hetzner.FloatingIP{ID: fipV6, Name: "second-v4", IP: "192.0.2.11"})
+	c.hetzner.SetPublicNet(101, hetzner.PublicNet{IPv4: true})
+	c.start("node-1", 101)
+	eventually(t, "IPs on node-1", func() bool { return c.ipsOn(101) })
+}
+
+func TestAddressFamilyCheckIsRetriedAfterAnError(t *testing.T) {
+	c := newCluster(t)
+	c.hetzner.SetServerErr(errors.New("simulated outage"))
+	a := c.start("node-1", 101)
+	eventually(t, "node-1 ready", a.agent.Ready)
+	never(t, "node-1 takes the lease", 200*time.Millisecond, func() bool { return c.holder() != "" })
+	c.hetzner.SetServerErr(nil)
+	eventually(t, "IPs on node-1", func() bool { return c.ipsOn(101) })
+}
+
+func TestAddressFamilyCheckCanBeSwitchedOff(t *testing.T) {
+	c := newCluster(t)
+	c.hetzner.SetPublicNet(101, hetzner.PublicNet{IPv4: true})
+	a := c.start("node-1", 101, func(cfg *Config) { cfg.CheckAddressFamilies = false })
+	eventually(t, "node-1 leads", a.agent.IsLeader)
 }
 
 func TestServerLookupByNameWithoutProviderID(t *testing.T) {

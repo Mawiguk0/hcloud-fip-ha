@@ -17,10 +17,13 @@ type Fake struct {
 	ips     map[int64]hetzner.FloatingIP
 	order   []int64
 	servers map[string]int64
+	// publicNet has an entry only for servers that lack a public address.
+	publicNet map[int64]hetzner.PublicNet
 
-	// ListErr and AssignErr are returned by the respective calls while set.
+	// listErr, assignErr and serverErr are returned by the respective calls while set.
 	listErr   error
 	assignErr error
+	serverErr error
 	// AssignDelay simulates the time Hetzner needs for an assignment.
 	assignDelay time.Duration
 	remaining   int
@@ -41,7 +44,7 @@ var _ hetzner.Client = (*Fake)(nil)
 
 // New returns an empty Fake.
 func New() *Fake {
-	return &Fake{ips: map[int64]hetzner.FloatingIP{}, servers: map[string]int64{}}
+	return &Fake{ips: map[int64]hetzner.FloatingIP{}, servers: map[string]int64{}, publicNet: map[int64]hetzner.PublicNet{}}
 }
 
 // AddFloatingIP adds or replaces a Floating IP.
@@ -59,6 +62,20 @@ func (f *Fake) AddServer(name string, id int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.servers[name] = id
+}
+
+// SetPublicNet sets which public primary addresses a server has. Without it a server has both.
+func (f *Fake) SetPublicNet(serverID int64, publicNet hetzner.PublicNet) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.publicNet[serverID] = publicNet
+}
+
+// SetServerErr makes ServerPublicNet fail with err until it is reset with nil.
+func (f *Fake) SetServerErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.serverErr = err
 }
 
 // SetAssignment changes the assignment of a Floating IP directly, like a manual change in the Hetzner console.
@@ -178,6 +195,19 @@ func (f *Fake) ServerIDByName(_ context.Context, name string) (int64, error) {
 		return 0, fmt.Errorf("look up server %q: %w", name, hetzner.ErrServerNotFound)
 	}
 	return id, nil
+}
+
+// ServerPublicNet implements hetzner.Client.
+func (f *Fake) ServerPublicNet(_ context.Context, serverID int64) (hetzner.PublicNet, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.serverErr != nil {
+		return hetzner.PublicNet{}, f.serverErr
+	}
+	if publicNet, ok := f.publicNet[serverID]; ok {
+		return publicNet, nil
+	}
+	return hetzner.PublicNet{IPv4: true, IPv6: true}, nil
 }
 
 // RateLimitRemaining implements hetzner.Client.

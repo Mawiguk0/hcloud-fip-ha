@@ -48,10 +48,13 @@ on the main interface, which is where the following problem comes from.
 
 **Every candidate needs a primary IPv6 address if the group has an IPv6 Floating IP.** Hetzner refuses to assign
 a Floating IPv6 to a server without one ("cannot assign Floating IP because Server has no public network
-interface"). `hcloud-fip-ha` does not check this yet: such a node could take the lease, get the IPv4 Floating IP
-and fail on the IPv6 one, with `AssignmentFailed`. A primary IP can only be added while the server is powered off.
-Presumably the same holds for IPv4; that has not been tried. A server with a primary IPv6 also gets the IPv6
-default route it needs to answer (`default via fe80::1`, check with `ip -6 route`).
+interface"). The agent checks this at startup: it compares the address families of the Floating IPs in the group
+with the public primary addresses of its server, and stays out of the election while one is missing. The pod is
+ready, the event `MissingPublicAddress` on the Lease and the log say why, and `hcloud_fip_ha_eligible` is 0. A
+primary IP can only be added while the server is powered off. Presumably the same holds for IPv4; that has not
+been tried, the check treats both families alike, and `checkAddressFamilies: false` switches it off. A server
+with a primary IPv6 also gets the IPv6 default route it needs to answer (`default via fe80::1`, check with
+`ip -6 route`).
 
 **An IPv4 Floating IP must not become the first address of the main interface.** iptables `MASQUERADE`, which many
 CNI setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
@@ -89,7 +92,7 @@ a DaemonSet with the same node selector as `hcloud-fip-ha`. It either
 Give `hcloud-fip-ha` the readiness endpoint of the ingress on the node, so a node with a broken ingress gives up the
 IPs and a node without a working ingress never takes them:
 
-| Ingress | `healthChecks` |
+| Ingress | `health.checks` |
 |---|---|
 | Traefik with the `ping` entrypoint on port 9000 | `http://:9000/ping` |
 | Traefik as bundled with RKE2 (ping on the `traefik` entrypoint) | `http://:8080/ping` |

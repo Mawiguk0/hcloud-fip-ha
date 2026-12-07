@@ -16,16 +16,15 @@ token:
   # release; prefer existingSecret outside of tests.
   value: ""
 
-# Health checks against the own node (FR-3). Without a host the address of the node is used. Examples:
-#   - http://:9000/ping            Traefik with a ping entrypoint on port 9000
-#   - http://:8080/ping            Traefik as bundled with RKE2
-#   - http://:10254/healthz        ingress-nginx
-#   - tcp://:443                   anything that listens on port 443
-#   - https+insecure://:8443/ready HTTPS without verifying the certificate
-# Without any check a node counts as healthy as long as the agent runs.
-healthChecks: []
-
 health:
+  # Health checks against the own node (FR-3). Without a host the address of the node is used. Examples:
+  #   - http://:9000/ping            Traefik with a ping entrypoint on port 9000
+  #   - http://:8080/ping            Traefik as bundled with RKE2
+  #   - http://:10254/healthz        ingress-nginx
+  #   - tcp://:443                   anything that listens on port 443
+  #   - https+insecure://:8443/ready HTTPS without verifying the certificate
+  # Without any check a node counts as healthy as long as the agent runs.
+  checks: []
   # Time between two rounds of checks, and the timeout of a single check.
   interval: 1s
   timeout: 1s
@@ -52,6 +51,10 @@ handoverTimeout: 10s
 releaseOnCordon: true
 # Reconcile less often while fewer API requests than this remain in the rate limit window of the project.
 rateLimitReserve: 300
+# Keep an agent out of the election while its server has no public primary address of an address family (IPv4,
+# IPv6) that the group uses. Hetzner refuses such an assignment, see docs/prerequisites.md. Costs two API requests
+# per agent at startup.
+checkAddressFamilies: true
 
 log:
   level: info

@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Unassigned is the server ID of a Floating IP that is not assigned to any server.
@@ -20,6 +21,15 @@ type FloatingIP struct {
 	ServerID int64
 }
 
+// IsIPv6 reports whether the Floating IP is an IPv6 network. Anything else is an IPv4 address.
+func (ip FloatingIP) IsIPv6() bool { return strings.Contains(ip.IP, ":") }
+
+// PublicNet says which public primary addresses a server has.
+type PublicNet struct {
+	IPv4 bool
+	IPv6 bool
+}
+
 // Client is what the agent needs from the Hetzner Cloud API.
 type Client interface {
 	// FloatingIPs returns the Floating IPs of the group, as selected by the configuration.
@@ -28,6 +38,8 @@ type Client interface {
 	Assign(ctx context.Context, floatingIPID, serverID int64) error
 	// ServerIDByName returns the ID of the server with the given name.
 	ServerIDByName(ctx context.Context, name string) (int64, error)
+	// ServerPublicNet returns which public primary addresses the server with the given ID has.
+	ServerPublicNet(ctx context.Context, serverID int64) (PublicNet, error)
 	// RateLimitRemaining returns the number of requests left in the current rate limit window, as reported by
 	// the most recent response. ok is false as long as no response has been seen.
 	RateLimitRemaining() (remaining int, ok bool)

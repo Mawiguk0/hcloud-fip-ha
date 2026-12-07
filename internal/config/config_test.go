@@ -101,3 +101,30 @@ func TestValidation(t *testing.T) {
 		t.Errorf("--version must work without any other configuration: %v", err)
 	}
 }
+
+func TestRateLimitReserveAndAddressFamilyCheck(t *testing.T) {
+	c, err := Parse([]string{"--floating-ip-selector=role=ingress"}, env(downwardAPI), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitReserve != 300 || !c.CheckAddressFamilies {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+
+	values := map[string]string{"FIP_HA_RATE_LIMIT_RESERVE": "100", "FIP_HA_CHECK_ADDRESS_FAMILIES": "false"}
+	for k, v := range downwardAPI {
+		values[k] = v
+	}
+	c, err = Parse([]string{"--floating-ip-selector=role=ingress"}, env(values), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitReserve != 100 || c.CheckAddressFamilies {
+		t.Fatalf("environment not used: %+v", c)
+	}
+
+	// The name used before 0.1.0-beta.1 is gone on purpose.
+	if _, err := Parse([]string{"--floating-ip-selector=role=ingress", "--ratelimit-reserve=100"}, env(downwardAPI), io.Discard); err == nil {
+		t.Fatal("the old flag name is still accepted")
+	}
+}

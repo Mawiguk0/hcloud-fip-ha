@@ -11,18 +11,18 @@ High availability for [Hetzner Cloud Floating IPs](https://docs.hetzner.com/clou
 Kubernetes. `hcloud-fip-ha` keeps a group of Floating IPs on a healthy node and moves them to another node within
 seconds when that node fails, and without noticeable downtime when the node is taken down on purpose.
 
-> **Status: alpha / proof of concept, currently being tested.** Do not rely on it for production traffic yet.
+> **Status: beta.** The feature set for `0.1.0` is complete, and flags, chart values, metric names and event
+> reasons are frozen: from here on they change only with a note in the release notes. All experience so far comes
+> from one cluster, so be careful with production traffic.
 >
 > - What exists: the agent, the Helm chart, unit tests, and end-to-end tests in kind against a mock of the Hetzner
 >   API.
-> - Where it stands: a first deployment on real Hetzner Cloud servers found a bug that the tests in kind had missed
->   (a leader that had been frozen took the IPs back; fixed after `0.1.0-alpha.1`), and gave
->   [first measurements](docs/operation.md#measured-on-real-servers). Powering off the holder took almost a
->   minute in the first test because of a second bug; that and a slow first connection to the Hetzner API are
->   fixed, and the latest run took 12 to 13 seconds. An outage of the Hetzner API, an invalid token and three
->   candidates have been tested on real servers. Flags, chart values and metric names may still change without
->   notice.
-> - What is missing for a beta and for `0.1.0`: see [Leaving alpha](docs/design.md#leaving-alpha).
+> - Where it stands: the alpha versions ran on real Hetzner Cloud servers. That found two bugs the tests in kind
+>   had missed (a leader that had been frozen took the IPs back; a standby stayed on a dead API server and needed
+>   almost a minute), both fixed, and gave [measurements](docs/operation.md#measured-on-real-servers): powering
+>   off the holder took 12 to 13 seconds in the latest run. An outage of the Hetzner API, an invalid token and
+>   three candidates have been tested on real servers as well.
+> - What is missing for `0.1.0`: some weeks of operation, see [Leaving alpha](docs/design.md#leaving-alpha).
 > - How it was built: the code was written with an AI coding assistant (Claude Code) from the requirements and
 >   design in `docs/`, and is being reviewed and operated by the maintainer. Read it before you give it a token for
 >   your Hetzner project.
@@ -77,8 +77,9 @@ Details: [docs/design.md](docs/design.md).
      selector: role=ingress          # Hetzner label on the Floating IPs
    token:
      existingSecret: hcloud-fip-ha   # Secret with the key "token"
-   healthChecks:
-     - http://:9000/ping             # readiness endpoint of the ingress on the node
+   health:
+     checks:
+       - http://:9000/ping           # readiness endpoint of the ingress on the node
    nodeSelector:
      node-role.example.com/edge: "true"
    ```
@@ -99,6 +100,7 @@ Details: [docs/design.md](docs/design.md).
 - Any number of Floating IPs (IPv4 and IPv6) as one group.
 - Leader election with a Kubernetes `Lease`; works without the Hetzner Cloud Controller Manager.
 - Health gate per node (HTTP or TCP check, e.g. against the ingress) with hysteresis.
+- A check at startup keeps a node out whose server cannot take the IPs (no public IPv4 or IPv6 address).
 - Graceful handover on SIGTERM, drain and cordon.
 - Periodic reconcile: corrects manual or accidental reassignments.
 - Uses the Hetzner API sparingly: a few requests per minute in steady state.
@@ -110,10 +112,11 @@ Details: [docs/design.md](docs/design.md).
 
 1. Requirements and design: done
 2. Core agent: lease, health gate, assignment, reconcile, graceful handover: done
-3. Container image, Helm chart, documentation for installation and operation: done, alpha releases only
+3. Container image, Helm chart, documentation for installation and operation: done
 4. Measured failover times on real Hetzner Cloud servers, published in the docs: done, including a power-off of the
    holder, an outage of the Hetzner API and three candidates
-5. Beta, then `0.1.0`: the criteria are in [Leaving alpha](docs/design.md#leaving-alpha)
+5. Beta: reached with `0.1.0-beta.1`. Then `0.1.0`: the criteria are in
+   [Leaving alpha](docs/design.md#leaving-alpha)
 6. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
    network interface, a faster takeover of the lease when an API server dies together with the holder
 

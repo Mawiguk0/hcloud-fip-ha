@@ -7,6 +7,9 @@
 {{- if and (not .Values.token.existingSecret) (not .Values.token.value) }}
 {{- fail "Set token.existingSecret (recommended) or token.value." }}
 {{- end }}
+{{- if hasKey .Values "healthChecks" }}
+{{- fail "healthChecks was renamed to health.checks in 0.1.0-beta.1. Move the list there; without it no health check would run." }}
+{{- end }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -68,7 +71,7 @@ spec:
             - --lease-duration={{ .Values.leaderElection.leaseDuration }}
             - --renew-deadline={{ .Values.leaderElection.renewDeadline }}
             - --retry-period={{ .Values.leaderElection.retryPeriod }}
-            {{- range .Values.healthChecks }}
+            {{- range .Values.health.checks }}
             - --health-check={{ . }}
             {{- end }}
             - --health-interval={{ .Values.health.interval }}
@@ -81,7 +84,8 @@ spec:
             - --reconcile-interval={{ .Values.reconcileInterval }}
             - --handover-timeout={{ .Values.handoverTimeout }}
             - --release-on-cordon={{ .Values.releaseOnCordon }}
-            - --ratelimit-reserve={{ .Values.rateLimitReserve }}
+            - --rate-limit-reserve={{ .Values.rateLimitReserve }}
+            - --check-address-families={{ .Values.checkAddressFamilies }}
             - --token-file=/var/run/secrets/hcloud/token
             - --listen-address=:{{ .Values.metrics.port }}
             - --log-level={{ .Values.log.level }}

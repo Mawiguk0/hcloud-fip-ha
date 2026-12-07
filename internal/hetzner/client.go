@@ -143,7 +143,22 @@ func (h *HCloud) ServerIDByName(ctx context.Context, name string) (int64, error)
 	return server.ID, nil
 }
 
-// ErrServerNotFound is returned by ServerIDByName if no server has the given name.
+// ServerPublicNet implements Client. It costs one request.
+func (h *HCloud) ServerPublicNet(ctx context.Context, serverID int64) (PublicNet, error) {
+	server, _, err := h.client.Server.GetByID(ctx, serverID)
+	if err != nil {
+		return PublicNet{}, fmt.Errorf("look up server %d: %w", serverID, err)
+	}
+	if server == nil {
+		return PublicNet{}, fmt.Errorf("look up server %d: %w", serverID, ErrServerNotFound)
+	}
+	return PublicNet{
+		IPv4: !server.PublicNet.IPv4.IsUnspecified(),
+		IPv6: !server.PublicNet.IPv6.IsUnspecified(),
+	}, nil
+}
+
+// ErrServerNotFound is returned if no server has the given name or ID.
 var ErrServerNotFound = errors.New("server not found")
 
 // RateLimitRemaining implements Client.

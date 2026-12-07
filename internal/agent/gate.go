@@ -14,7 +14,9 @@ type gate struct {
 	healthy   bool
 	nodeFound bool
 	cordoned  bool
-	changed   chan struct{}
+	// blocked is a reason that keeps the agent out of the election whatever the state of the node is, or "".
+	blocked string
+	changed chan struct{}
 }
 
 func newGate(releaseOnCordon bool) *gate {
@@ -22,7 +24,7 @@ func newGate(releaseOnCordon bool) *gate {
 }
 
 func (g *gate) eligibleLocked() bool {
-	return g.healthy && g.nodeFound && (!g.cordoned || !g.releaseOnCordon)
+	return g.healthy && g.nodeFound && g.blocked == "" && (!g.cordoned || !g.releaseOnCordon)
 }
 
 // update applies a change and wakes up the waiters if the eligibility changed.
@@ -69,6 +71,8 @@ func (g *gate) reason() string {
 	switch {
 	case !g.nodeFound:
 		return "the Node object is gone"
+	case g.blocked != "":
+		return g.blocked
 	case g.cordoned && g.releaseOnCordon:
 		return "the node is cordoned"
 	case !g.healthy:

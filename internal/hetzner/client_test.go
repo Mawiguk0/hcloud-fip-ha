@@ -206,3 +206,36 @@ func TestNewConnectionsGiveUpEarly(t *testing.T) {
 		t.Errorf("a connect without an answer took %s, it should give up after about 3s", took)
 	}
 }
+
+func TestServerPublicNet(t *testing.T) {
+	mock, client, _, _ := setup(t, hetzner.Selection{LabelSelector: "role=ingress"})
+	mock.SetPublicNet(102, true, false)
+	ctx := context.Background()
+
+	for id, want := range map[int64]hetzner.PublicNet{101: {IPv4: true, IPv6: true}, 102: {IPv4: true}} {
+		got, err := client.ServerPublicNet(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("server %d: got %+v, want %+v", id, got, want)
+		}
+	}
+	if _, err := client.ServerPublicNet(ctx, 999); !errors.Is(err, hetzner.ErrServerNotFound) {
+		t.Errorf("unknown server: got %v, want ErrServerNotFound", err)
+	}
+
+	// The mock refuses what the real API refuses: an IPv6 Floating IP on a server without a primary IPv6.
+	if err := client.Assign(ctx, 2, 102); err == nil || !strings.Contains(err.Error(), "no public network interface") {
+		t.Errorf("assign IPv6 to a server without IPv6: got %v", err)
+	}
+	if err := client.Assign(ctx, 1, 102); err != nil {
+		t.Errorf("assign IPv4: %v", err)
+	}
+}
+
+func TestFloatingIPFamily(t *testing.T) {
+	if (hetzner.FloatingIP{IP: "192.0.2.10"}).IsIPv6() || !(hetzner.FloatingIP{IP: "2001:db8:1234::/64"}).IsIPv6() {
+		t.Error("wrong address family")
+	}
+}
