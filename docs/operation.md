@@ -103,8 +103,8 @@ What this says:
 - IPv4 and IPv6 of one group switch up to a few seconds apart, although they are assigned in parallel. Which one
   comes first changes from run to run.
 - When the holder stops serving at once, the full time shows: about 10 seconds for a stopped ingress. A holder that
-  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and 20 to 27 s
-  measured (see the later runs below). `leaseDuration: 4s` shortens it, see
+  is dead adds the lease duration instead of the health check: about 7 s + 5 s ≈ 12 s on paper, and 12 to 27 s
+  measured, 12 to 13 s with the latest version (see the later runs below). `leaseDuration: 4s` shortens it, see
   [Tuning the failover time](#tuning-the-failover-time).
 - A failover used about 40 API requests for the two IPs with `0.1.0-alpha.1` (polling the action); later versions
   poll half as often. The rate limit was never a concern.
@@ -197,8 +197,20 @@ seconds.
   connection". The likely cause: one of the two DNS pods of the cluster ran on the dead node and stayed in the
   Service for another minute, and the lookup of the API's name waited for it. Versions after `0.1.0-alpha.6` give
   up a lookup or connect after 3 seconds, and the chart sets DNS options that make a lookup without an answer
-  cheap (`dnsConfig`). Without those 10 seconds this run would have taken 15 to 17 seconds; that has not been
-  measured.
+  cheap (`dnsConfig`).
+
+**The power-off again with `0.1.0-alpha.7`**, three candidates, under the same conditions: the holder ran one of
+the two DNS pods, which stayed in the Service for at least 42 seconds after the power-off, and no standby had a
+connection to the Hetzner API. One standby had its lease connection on the API server that died.
+
+| Scenario | New leader after | `FloatingIPsAssigned` (after the new leader started) | Gap seen from outside |
+|---|---|---|---|
+| Holder powered off (a control-plane node with a DNS pod) | 7.7 s | 6.3 s | IPv4 13.1 s, IPv6 11.8 s |
+
+- The first request of the new leader to Hetzner worked; there was no `AssignmentFailed`.
+- This is one run. Nothing recorded shows whether a DNS query went to the dead pod this time; with the DNS options
+  of the chart such a query costs about 1 second instead of 5.
+- The rollout to this version, with three candidates, moved the IPs twice, with gaps of 1.6 to 1.9 seconds.
 
 ### Restarting the ingress on the holder
 
