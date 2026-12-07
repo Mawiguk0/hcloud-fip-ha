@@ -21,7 +21,10 @@ and the ingress itself.
 ## Goals
 
 - **G-1** Any candidate can carry the Floating IPs. Exactly one candidate holds them at a time.
-- **G-2** Failover after a hard failure of the holder in under 10 seconds (target, end to end, measured).
+- **G-2** Failover after a hard failure of the holder as fast as Hetzner allows: the lease duration plus the time
+  Hetzner needs for the assignment, about 10 to 20 seconds end to end with the defaults (measured). The first
+  version of this goal said "under 10 seconds"; measurements showed that this cannot be reached reliably on
+  Hetzner Cloud, see NFR-1.
 - **G-3** Planned handover (drain, cordon, reboot, rollout of the agent, unhealthy ingress) without noticeable
   downtime.
 - **G-4** No flapping between nodes.
@@ -69,12 +72,16 @@ and the ingress itself.
 
 ## Non-functional requirements
 
-- **NFR-1 Failover times.** Planned handover: about 1 second plus the time Hetzner needs to reroute the IP. Hard
-  failure: lease duration plus the time Hetzner needs to reroute. Default lease duration about 6 seconds, so under 10
-  seconds overall. The reroute time of Hetzner is not documented. First measurements
-  ([operation.md](operation.md#measured-on-real-servers)): Hetzner needs 3 to 13 seconds per assignment,
-  mostly 4 to 8, and a powered-off holder cost about 20 seconds in the worst case measured so far. The target of
-  G-2 is not met yet.
+- **NFR-1 Failover times.** The reroute time of Hetzner is not documented; measured, an assignment takes 3 to 13
+  seconds, mostly 4 to 8 ([operation.md](operation.md#measured-on-real-servers)).
+  - Planned handover (drain, cordon, shutdown of the agent): the old holder keeps serving until Hetzner switches.
+    Measured gaps: none to about 4 seconds.
+  - Ingress on the holder fails: detection (3 s) plus Hetzner. Measured: about 10 seconds.
+  - Hard failure of the holder: lease duration (default 6 s) plus up to one retry period plus Hetzner, so about 11
+    to 16 seconds. If the standby's connection to the Kubernetes API ended at an API server that died with the
+    holder, 3 to 5 seconds more; measured in that case: about 20 seconds.
+  - Under 10 seconds for a hard failure would need a lease so short that a briefly slow Kubernetes API causes
+    failovers of its own. That is not a default of this project.
 - **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the
   project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
   not call the API.
