@@ -46,10 +46,12 @@ The name of the main interface depends on the image and the server type (`eth0`,
 [Hetzner documentation](https://docs.hetzner.com/cloud/floating-ips/persistent-configuration/) puts the Floating IP
 on the main interface, which is where the following problem comes from.
 
-**Every candidate needs an IPv6 default route if the group has an IPv6 Floating IP.** A server that was created
-without a primary IPv6 address has none. It would receive the traffic for the Floating IP and could not answer.
-The gateway at Hetzner is always `fe80::1`: `ip -6 route` has to show `default via fe80::1 dev eth0`. With netplan
-that is a `routes` entry (`to: default`, `via: fe80::1`) on the main interface.
+**Every candidate needs a primary IPv6 address if the group has an IPv6 Floating IP.** Hetzner refuses to assign
+a Floating IPv6 to a server without one ("cannot assign Floating IP because Server has no public network
+interface"). `hcloud-fip-ha` does not check this yet: such a node could take the lease, get the IPv4 Floating IP
+and fail on the IPv6 one, with `AssignmentFailed`. A primary IP can only be added while the server is powered off.
+Presumably the same holds for IPv4; that has not been tried. A server with a primary IPv6 also gets the IPv6
+default route it needs to answer (`default via fe80::1`, check with `ip -6 route`).
 
 **An IPv4 Floating IP must not become the first address of the main interface.** iptables `MASQUERADE`, which many
 CNI setups use for traffic from pods to the outside (kube-proxy, Flannel, Cilium in iptables mode), takes the first
@@ -162,7 +164,8 @@ kubectl annotate node node-1 hcloud-fip-ha/server-id=12345
 
 ## Checklist
 
-- [ ] At least two candidate nodes, in the same Hetzner location as the Floating IPs.
+- [ ] At least two candidate nodes, in the same Hetzner location as the Floating IPs, each with a primary address
+      of every address family the group uses.
 - [ ] Every Floating IP is configured on every candidate (`ip addr show`), IPv4 not as the first address of the main
       interface.
 - [ ] The ingress runs on every candidate and answers on the Floating IP locally:
