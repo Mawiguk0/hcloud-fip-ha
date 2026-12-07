@@ -229,7 +229,14 @@ test/e2e/                kind-based tests with the Hetzner API mock
 - The check of the address families runs at startup only. A Floating IP of a new family added to a running group
   is noticed by the leader as `AssignmentFailed`, not by the standbys.
 - A rollout can move the IPs twice, because the DaemonSet may replace the leader first. Replacing the leader last
-  would need something outside the DaemonSet controller.
+  would need something outside the DaemonSet controller. Idea from the rollout to `0.1.0-beta.1`, not evaluated:
+  during a rollout only agents whose pod already runs the current revision of the DaemonSet compete, so the IPs
+  move once. It would need read access to the DaemonSet and the own pod, and a rule for a rollout that hangs.
+- The rate limit may not be one number per project. After the rollout to `0.1.0-beta.1` the leader reported 7179
+  remaining requests and the standbys, with the same token, 3596 and 3597: the standbys fit a limit of 3600 minus
+  their startup requests, the leader's value a limit of 7200. Not understood yet. The agent reads
+  `RateLimit-Remaining` from every response, whatever the endpoint; the reserve (`rateLimitReserve`) is compared
+  with the leader's value only.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
 
 ## Leaving alpha
@@ -255,8 +262,8 @@ with a reference to the test, the measurement or the pull request.
       [installation.md](installation.md#upgrading-from-an-alpha-version). Everything else keeps its name,
       including the metric `hcloud_fip_ha_api_ratelimit_remaining`, which follows the name of the response header.
 - [x] A candidate whose server cannot take the Floating IPs of an address family stays out of the election
-      (added as a criterion after it happened on real servers). Unit tests with the fake and the mock; not yet seen
-      on real servers.
+      (added as a criterion after it happened on real servers). Unit tests with the fake and the mock. On real
+      servers with `0.1.0-beta.1`: three complete servers pass; a server that fails the check has not been tried.
 - [x] Every variant the docs mark as "not tried" is either tried or kept on purpose with that mark. Kept on
       purpose: the configuration with systemd-networkd, the Floating IP on the main interface behind a static
       primary address, a server without a primary IPv4, and the `HTTP2_*` variables for the Node watch.
