@@ -192,7 +192,10 @@ func kubeClients(cfg *config.Config) (general, lease kubernetes.Interface, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	lease, err = kubernetes.NewForConfig(kubeclient.LeaseConfig(restCfg, cfg.RenewDeadline/2))
+	_ = kubeclient.LeaseConfig
+	leaseCfg := rest.CopyConfig(restCfg)
+	leaseCfg.Timeout = cfg.RenewDeadline / 2
+	lease, err = kubernetes.NewForConfig(leaseCfg)
 	if err != nil {
 		return nil, nil, err
 	}

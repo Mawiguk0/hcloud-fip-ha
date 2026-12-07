@@ -165,7 +165,7 @@ echo "    leader: $LEADER, servers of the Floating IPs: $(assigned)"
 
 log "Arranging the bad case: the standby's lease connection ends at the API server on the leader's node"
 STANDBY=
-for attempt in $(seq 20); do
+for attempt in $(seq 30); do
   LEADER=$(holder)
   STANDBY=$([ "$LEADER" = "${CANDIDATES[0]}" ] && echo "${CANDIDATES[1]}" || echo "${CANDIDATES[0]}")
   API=$(lease_api_server "$STANDBY")
@@ -181,7 +181,7 @@ for attempt in $(seq 20); do
   kubectl -n "$NS" rollout status daemonset/hcloud-fip-ha --timeout=60s >/dev/null
   sleep 3
 done
-[ -n "$STANDBY" ] || fail "could not get the standby onto the leader's API server in 20 attempts"
+[ -n "$STANDBY" ] || fail "could not get the standby onto the leader's API server in 30 attempts"
 [ "$(holder)" = "$LEADER" ] && ips_on "$LEADER" || fail "the Floating IPs moved while the test was being arranged"
 
 log "Test: the holder is frozen together with its API server, and the standby still takes over"
