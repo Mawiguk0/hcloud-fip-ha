@@ -4,6 +4,7 @@ Thanks for your interest! The most useful contributions right now are reports ab
 of nodes, IPv4/IPv6, with or without the Hetzner CCM) and measurements of failover times. The requirements are in
 [docs/requirements.md](docs/requirements.md), the design in [docs/design.md](docs/design.md).
 
+- Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - For larger changes, please open an issue first.
 - Pull requests against `main`, with tests where it makes sense. CI must be green.
 - Run `make test` and `make lint` before you push. `pre-commit install` enables the secret scan for your commits.
