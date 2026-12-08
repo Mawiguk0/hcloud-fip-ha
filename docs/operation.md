@@ -268,7 +268,7 @@ for the Service `<release>-metrics` and a `VMRule` with the rules from
 | `hcloud_fip_ha_last_successful_reconcile_timestamp_seconds` | gauge | Last reconcile with all IPs in place. On the leader, its age is the signal for "cannot reach the Hetzner API" |
 | `hcloud_fip_ha_last_failover_timestamp_seconds` | gauge | Last time this agent took over IPs after becoming leader |
 | `hcloud_fip_ha_api_requests_total{code}` | counter | Hetzner API requests by HTTP status (`error`: no response) |
-| `hcloud_fip_ha_api_ratelimit_remaining` | gauge | Remaining API requests in the window as of the agent's last request, -1 if unknown. Only the leader's value is current; a standby shows what was left when it started |
+| `hcloud_fip_ha_api_ratelimit_remaining` | gauge | Remaining API requests in the window as of the agent's last request, -1 if unknown. This is the general limit of 3600 per hour; Hetzner counts the action endpoints separately. Only the leader's value is current; a standby shows what was left when it started |
 | `hcloud_fip_ha_build_info{version}` | gauge | Always 1 |
 
 Useful queries:

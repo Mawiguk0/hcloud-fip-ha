@@ -239,3 +239,19 @@ func TestFloatingIPFamily(t *testing.T) {
 		t.Error("wrong address family")
 	}
 }
+
+func TestRateLimitOfActionEndpointsIsNotMixedIn(t *testing.T) {
+	mock, client, obs, _ := setup(t, hetzner.Selection{LabelSelector: "role=ingress"})
+	mock.SetActionDelay(20 * time.Millisecond)
+	ctx := context.Background()
+	if _, err := client.FloatingIPs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The assign request and the polling of its action answer with the limit of the action endpoints (7200).
+	if err := client.Assign(ctx, 2, 102); err != nil {
+		t.Fatal(err)
+	}
+	if remaining, ok := client.RateLimitRemaining(); !ok || remaining != 3599 || obs.remaining != 3599 {
+		t.Fatalf("rate limit after an assignment: %d %v, observer %d, want the 3599 of the list request", remaining, ok, obs.remaining)
+	}
+}

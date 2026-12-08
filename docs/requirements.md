@@ -84,8 +84,8 @@ and the ingress itself.
     agent gives up a lookup or connect after 3 seconds, and the same scenario took 12 to 13 seconds.
   - Under 10 seconds for a hard failure would need a lease so short that a briefly slow Kubernetes API causes
     failovers of its own. That is not a default of this project.
-- **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project, shared with all other tools in the
-  project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
+- **NFR-2 API budget.** Hetzner allows 3600 requests per hour per project (and 7200 more for action endpoints),
+  shared with all other tools in the project. Steady state: at most a few requests per minute per group, more only during a failover. Standby nodes do
   not call the API, apart from a few requests at startup.
 - **NFR-3 Footprint.** Under 30 MiB memory, negligible CPU. Static binary in a minimal image.
 - **NFR-4 Pod security.** Non-root, read-only root filesystem, all capabilities dropped, no `hostNetwork`, compatible

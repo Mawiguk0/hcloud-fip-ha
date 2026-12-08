@@ -212,7 +212,10 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	t.observe(strconv.Itoa(resp.StatusCode))
-	if v := resp.Header.Get("RateLimit-Remaining"); v != "" {
+	// Hetzner counts the action endpoints (assign, polling an action) against a limit of their own, twice the
+	// general one. The value kept here is the general one: it is what the reconcile uses, and mixing the two
+	// would make the number jump after every assignment.
+	if v := resp.Header.Get("RateLimit-Remaining"); v != "" && !strings.Contains(req.URL.Path, "/actions") {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			t.remaining.Store(int64(n))
 			if t.observer != nil {
