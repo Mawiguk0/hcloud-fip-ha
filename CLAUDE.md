@@ -22,6 +22,8 @@ This repository is public from the first commit. Everything committed here is vi
   `make e2e` (kind against the Hetzner API mock, with a kubeconfig of its own).
 - Requirements: `docs/requirements.md` (keys like `FR-3` are stable, refer to them in commits and PRs).
 - Design: `docs/design.md`. Update it when the implementation deviates.
+- Changelog: `CHANGELOG.md`. Add user-visible changes under "Unreleased"; before a tag, rename that section to the
+  version with its date (the release workflow fails without it and copies the section into the release notes).
 - The Hetzner API sits behind an interface in `internal/hetzner`; unit tests use `hetznerfake`, the client tests and
   the end-to-end tests use the HTTP mock `hetznermock`. Never the real API.
 - Tests against real Hetzner servers cost money and move real traffic: only manually and with the owner's consent.

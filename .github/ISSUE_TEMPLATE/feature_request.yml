@@ -1,0 +1,19 @@
+name: Feature request
+description: Something hcloud-fip-ha should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which problem would this solve?
+      description: Describe your setup and what does not work for you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What do you propose?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

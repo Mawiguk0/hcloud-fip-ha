@@ -1,0 +1,39 @@
+name: Test report
+description: How hcloud-fip-ha behaves in your setup, with or without measurements
+labels: [test report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from other clusters are what the project needs most right now. Please remove real IP addresses, host
+        names, domains, server IDs and tokens. Use documentation values instead: `192.0.2.0/24`, `2001:db8::/32`,
+        `example.com`, `node-1`.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.1.0-beta.1
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: >-
+        Kubernetes distribution and version, number of candidate nodes, ingress, IPv4 and/or IPv6 Floating IPs, with or
+        without the Hetzner CCM, how the Floating IPs are configured on the nodes.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: What you tested and what you saw
+      description: >-
+        For example drain, reboot, rollout, power-off of the holder, and the gap seen from outside. See
+        docs/operation.md for how the existing measurements were taken.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unclear or missing in the docs?
