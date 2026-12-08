@@ -53,8 +53,10 @@ type Server struct {
 	history    []Assignment
 	failAssign int
 	requests   int
-	rateLimit  int
-	now        func() time.Time
+	// actionRequests counts the requests to action endpoints, which have a rate limit of their own.
+	actionRequests int
+	rateLimit      int
+	now            func() time.Time
 }
 
 // New returns a mock that accepts the given token. An empty token disables the check.
@@ -212,8 +214,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.requests++
-	w.Header().Set("RateLimit-Limit", strconv.Itoa(s.rateLimit))
-	w.Header().Set("RateLimit-Remaining", strconv.Itoa(max(s.rateLimit-s.requests, 0)))
+	// Like the real API: everything under ".../actions" is counted against a limit of its own, twice as large.
+	limit, used := s.rateLimit, s.requests-s.actionRequests
+	if strings.Contains(path, "/actions") {
+		s.actionRequests++
+		limit, used = 2*s.rateLimit, s.actionRequests
+	}
+	w.Header().Set("RateLimit-Limit", strconv.Itoa(limit))
+	w.Header().Set("RateLimit-Remaining", strconv.Itoa(max(limit-used, 0)))
 	w.Header().Set("RateLimit-Reset", strconv.FormatInt(s.now().Add(time.Hour).Unix(), 10))
 
 	if s.token != "" && r.Header.Get("Authorization") != "Bearer "+s.token {

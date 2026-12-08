@@ -113,14 +113,16 @@ at 3 to 13 s per assignment, mostly 4 to 8, see [operation.md](operation.md#meas
 - Handover on shutdown: the old leader polls `GET /floating_ips` once per second until the IPs are listed on another
   server, for at most the handover timeout. That is when the new leader's request has been accepted, a few seconds
   before its action is finished.
-- Rate limit: `RateLimit-Remaining` is read from every response and exported. Below the reserve (default 300) the
-  leader reconciles four times less often. Assignments after becoming leader are never delayed.
+- Rate limit: Hetzner keeps two counters per project. The action endpoints (assign, polling an action) have a
+  limit of 7200 requests per hour, everything else 3600; seen in the response headers of the real API.
+  `RateLimit-Remaining` is read from every response that is not from an action endpoint, and exported. Below the
+  reserve (default 300) the leader reconciles four times less often. Assignments after becoming leader are never delayed.
 - Standby nodes make no API calls, apart from the server lookup (if it is needed) and the check of the address
   families at startup.
 - The retries built into hcloud-go are switched off. The assigner does its own, because it knows whether a call is
   urgent.
 
-Steady state: 120 requests per hour per group, of 3600 per project.
+Steady state: 120 requests per hour per group, of the 3600 per project for everything but actions.
 
 ## Configuration
 
@@ -232,11 +234,6 @@ test/e2e/                kind-based tests with the Hetzner API mock
   would need something outside the DaemonSet controller. Idea from the rollout to `0.1.0-beta.1`, not evaluated:
   during a rollout only agents whose pod already runs the current revision of the DaemonSet compete, so the IPs
   move once. It would need read access to the DaemonSet and the own pod, and a rule for a rollout that hangs.
-- The rate limit may not be one number per project. After the rollout to `0.1.0-beta.1` the leader reported 7179
-  remaining requests and the standbys, with the same token, 3596 and 3597: the standbys fit a limit of 3600 minus
-  their startup requests, the leader's value a limit of 7200. Not understood yet. The agent reads
-  `RateLimit-Remaining` from every response, whatever the endpoint; the reserve (`rateLimitReserve`) is compared
-  with the leader's value only.
 - The handover on shutdown waits for the new assignment to be accepted, not for its action to finish.
 
 ## Leaving alpha
