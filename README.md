@@ -120,6 +120,10 @@ Details: [docs/design.md](docs/design.md).
 6. Later, if needed: manual move and pause, peer checks of the public path, optional management of the IP on the
    network interface, a faster takeover of the lease when an API server dies together with the holder
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md); it includes what to do when upgrading from an alpha version.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: see [SECURITY.md](SECURITY.md).

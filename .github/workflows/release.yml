@@ -26,6 +26,9 @@ jobs:
           go-version-file: go.mod
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
+      - name: The changelog has a section for this version
+        run: hack/changelog-section.sh "${GITHUB_REF_NAME#v}" >changelog.md
+
       - run: go test -race ./...
 
       - name: Version and names
@@ -113,6 +116,7 @@ jobs:
             --certificate-identity-regexp '$identity'
           \`\`\`
           EOF
+          { echo; cat changelog.md; } >>notes.md
           flags=(--notes-file notes.md --generate-notes)
           # Anything with a pre-release part (1.2.3-alpha.1) or below 1.0.0 is marked as a pre-release.
           case "$VERSION" in *-* | 0.*) flags+=(--prerelease) ;; esac

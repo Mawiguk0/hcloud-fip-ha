@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove real IP addresses, host names, domains, server IDs and tokens before you post logs or values.
+        Use documentation values instead: `192.0.2.0/24`, `2001:db8::/32`, `example.com`, `node-1`.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Chart and image version of hcloud-fip-ha
+      placeholder: 0.1.0-beta.1
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: >-
+        Kubernetes distribution and version, number of candidate nodes, ingress, IPv4 and/or IPv6 Floating IPs, with or
+        without the Hetzner CCM, and the chart values you changed.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and events
+      description: >-
+        Agent logs of the nodes involved and the events on the Lease
+        (`kubectl describe lease -n <namespace> <name>`), with real addresses and names removed.
+      render: text

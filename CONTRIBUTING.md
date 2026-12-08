@@ -10,6 +10,8 @@ of nodes, IPv4/IPv6, with or without the Hetzner CCM) and measurements of failov
 - `make chart-lint` checks the Helm chart. `make e2e` runs the end-to-end tests in a local kind cluster against a mock
   of the Hetzner API (needs docker, kind, kubectl, helm and jq; it uses a kubeconfig of its own).
   `make e2e-ha` does the same with three control-plane nodes, which needs a machine with some headroom.
+- Add an entry under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) for anything a user can notice. Flags, chart values,
+  metric names and event reasons are frozen since the beta: changing one needs an upgrade note there.
 - Tests never talk to the real Hetzner API.
 - Never include real IP addresses, hostnames, tokens or other data from your own infrastructure in issues, logs or
   tests. Use documentation addresses (`192.0.2.0/24`, `2001:db8::/32`) and `example.com`.
